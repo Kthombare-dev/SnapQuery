@@ -35,7 +35,7 @@ class GeminiClient(AIClient):
     
     def analyze_image(
         self,
-        image: Image.Image,
+        image: Optional[Image.Image],
         prompt: str,
         max_tokens: int = 1000,
         temperature: float = 0.7
@@ -56,29 +56,28 @@ class GeminiClient(AIClient):
             return None
         
         try:
-            # Convert PIL Image to bytes for API
-            import io
-            buffer = io.BytesIO()
-            # Convert RGBA to RGB if needed
-            if image.mode == 'RGBA':
-                rgb_image = Image.new('RGB', image.size, (255, 255, 255))
-                rgb_image.paste(image, mask=image.split()[3])
-                image = rgb_image
-            
-            image.save(buffer, format='JPEG', quality=85)
-            image_bytes = buffer.getvalue()
-            
-            # Import types for creating parts
             from google.genai import types
             
-            # Prepare contents with image and text parts
-            contents = [
-                types.Part.from_bytes(
-                    data=image_bytes,
-                    mime_type="image/jpeg"
-                ),
-                types.Part.from_text(text=prompt)
-            ]
+            contents = [types.Part.from_text(text=prompt)]
+            
+            if image is not None:
+                import io
+                buffer = io.BytesIO()
+                if image.mode == 'RGBA':
+                    rgb_image = Image.new('RGB', image.size, (255, 255, 255))
+                    rgb_image.paste(image, mask=image.split()[3])
+                    image = rgb_image
+                
+                image.save(buffer, format='JPEG', quality=85)
+                image_bytes = buffer.getvalue()
+                
+                contents.insert(
+                    0,
+                    types.Part.from_bytes(
+                        data=image_bytes,
+                        mime_type="image/jpeg"
+                    )
+                )
             
             # Generate content using the new API
             # Note: The API doesn't accept temperature/max_output_tokens as direct kwargs

@@ -1,6 +1,11 @@
-"""Configuration management for SnapQuery application."""
+"""Configuration management for SnapQuery application.
+
+Handles both dev runs and frozen (.exe) runs by storing user config in a
+per-user directory (e.g., %APPDATA%\SnapQuery\config.json on Windows).
+"""
 import json
 import os
+import sys
 from pathlib import Path
 from typing import Dict, Any
 
@@ -16,27 +21,41 @@ class ConfigManager:
             config_path: Path to config file. Defaults to config/config.json
         """
         if config_path is None:
-            # Get project root (assuming this is in src/config/)
-            project_root = Path(__file__).parent.parent.parent
-            config_path = project_root / "config" / "config.json"
+            # Prefer repo config during development if present
+            dev_root = Path(__file__).parent.parent.parent
+            dev_candidate = dev_root / "config" / "config.json"
+            if dev_candidate.exists():
+                config_path = dev_candidate
+            else:
+                # Resolve per-user config location for frozen/installed runs
+                app_dir = self._get_user_config_dir()
+                app_dir.mkdir(parents=True, exist_ok=True)
+                config_path = app_dir / "config.json"
         
         self.config_path = Path(config_path)
         self._ensure_config_exists()
         self._config = self._load_config()
     
     def _ensure_config_exists(self):
-        """Create config file with defaults if it doesn't exist."""
+        """Create config file with defaults if it doesn't exist.
+
+        Prefers copying a packaged default (if present), otherwise writes
+        built-in defaults.
+        """
         if not self.config_path.exists():
             self.config_path.parent.mkdir(parents=True, exist_ok=True)
-            default_config = {
-                "api_provider": "openai",
-                "api_key": "",
-                "model": "gpt-4-vision-preview",
-                "max_tokens": 1000,
-                "temperature": 0.7,
-                "screenshot_quality": 0.85
-            }
-            self._save_config(default_config)
+            # Try to locate a packaged default config
+            default_path = self._find_packaged_default_config()
+            if default_path and default_path.exists():
+                try:
+                    content = default_path.read_text(encoding='utf-8')
+                    data = json.loads(content)
+                    self._save_config(data)
+                    return
+                except Exception:
+                    pass
+            # Fallback to built-in defaults
+            self._save_config(self._get_default_config())
     
     def _load_config(self) -> Dict[str, Any]:
         """Load configuration from file."""
@@ -63,8 +82,53 @@ class ConfigManager:
             "model": "gpt-4-vision-preview",
             "max_tokens": 1000,
             "temperature": 0.7,
-            "screenshot_quality": 0.85
+            "allow_text_only_queries": True,
+            "screenshot_quality": 0.85,
+            "stealth_mode": {
+                "hide_system_tray": False,
+                "click_through_windows": False,
+                "disguise_process_name": False,
+                "hide_from_screen_share": True,
+                "invisible_in_taskbar": True,
+                "invisible_in_alt_tab": True,
+                "auto_hide_on_capture": True,
+                "stay_hidden_after_capture": False,
+                "hide_from_screen_sharing": True,
+                "hide_from_zoom_teams_meet": True,
+                "disable_notifications": True,
+                "suppress_error_dialogs": True
+            }
         }
+
+    def _get_user_config_dir(self) -> Path:
+        """Return per-user config directory depending on OS."""
+        app_name = "SnapQuery"
+        if sys.platform == "win32":
+            base = os.getenv("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+            return Path(base) / app_name
+        # macOS and Linux
+        base = os.getenv("XDG_CONFIG_HOME") or (Path.home() / ".config")
+        return Path(base) / app_name
+
+    def _find_packaged_default_config(self) -> Path | None:
+        """Locate a default config shipped with the app (dev or frozen)."""
+        # 1) Frozen bundle (_MEIPASS)
+        try:
+            if getattr(sys, 'frozen', False) and hasattr(sys, '_MEIPASS'):
+                candidate = Path(sys._MEIPASS) / "config" / "config.json"
+                if candidate.exists():
+                    return candidate
+        except Exception:
+            pass
+        # 2) Dev path relative to repo root
+        try:
+            project_root = Path(__file__).parent.parent.parent
+            candidate = project_root / "config" / "config.json"
+            if candidate.exists():
+                return candidate
+        except Exception:
+            pass
+        return None
     
     def get(self, key: str, default: Any = None) -> Any:
         """Get a configuration value."""

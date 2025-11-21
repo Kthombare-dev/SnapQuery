@@ -11,6 +11,7 @@ A Windows desktop application built with Python that lets you capture screenshot
 - **Response Display**: Scrollable response view with copy functionality
 - **Error Handling**: Comprehensive error handling and user feedback
 - **Configuration**: Easy configuration via JSON file
+- **Text-Only Questions**: Skip screenshots entirely and ask pure text prompts
 
 ### Planned Features
 - 🔜 Hotkey for instant screenshot capture
@@ -44,6 +45,7 @@ A Windows desktop application built with Python that lets you capture screenshot
          "model": "gpt-4-vision-preview",
          "max_tokens": 1000,
          "temperature": 0.7,
+         "allow_text_only_queries": true,
          "screenshot_quality": 0.85
      }
      ```
@@ -57,7 +59,8 @@ A Windows desktop application built with Python that lets you capture screenshot
 
 2. **Capture a screenshot:**
    - Click the "📷 Capture Screenshot" button
-   - A preview will appear in the app
+   - Or click **"💬 Ask Text Question"** to skip screenshots (if enabled)
+   - A preview will appear when a screenshot is captured
 
 3. **Enter your prompt:**
    - Type your question or prompt about the screenshot
@@ -79,6 +82,7 @@ The `config/config.json` file contains all configuration options:
 - `model`: Model name (e.g., "gpt-4-vision-preview")
 - `max_tokens`: Maximum response length
 - `temperature`: Sampling temperature (0.0-1.0)
+- `allow_text_only_queries`: Set to `true` to enable text-only questions (no screenshot required)
 - `screenshot_quality`: JPEG quality for screenshots (0.0-1.0)
 
 ## Project Structure

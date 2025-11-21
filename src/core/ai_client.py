@@ -10,16 +10,16 @@ class AIClient(ABC):
     @abstractmethod
     def analyze_image(
         self,
-        image: Image.Image,
+        image: Optional[Image.Image],
         prompt: str,
         max_tokens: int = 1000,
         temperature: float = 0.7
     ) -> Optional[str]:
         """
-        Analyze an image with a text prompt.
+        Analyze an optional image along with a text prompt.
         
         Args:
-            image: PIL Image object
+            image: PIL Image object or None for text-only queries
             prompt: User's text prompt/question
             max_tokens: Maximum tokens in response
             temperature: Sampling temperature

@@ -26,6 +26,7 @@ This will install:
        "model": "gpt-4-vision-preview",
        "max_tokens": 1000,
        "temperature": 0.7,
+       "allow_text_only_queries": true,
        "screenshot_quality": 0.85
    }
    ```
@@ -52,8 +53,8 @@ python3 main.py
 
 ## Step 4: Using the Application
 
-1. **Capture Screenshot**: Click "📷 Capture Screenshot" button
-2. **Enter Prompt**: Type your question about the screenshot
+1. **Capture Screenshot**: Click "📷 Capture Screenshot" button (or use **"💬 Ask Text Question"** to skip screenshots if enabled)
+2. **Enter Prompt**: Type your question about the screenshot or the topic you want to ask about
 3. **Analyze**: Click "🔍 Analyze with AI" button
 4. **View Response**: Read the AI response in the output area
 5. **Copy**: Click "📋 Copy" to copy response to clipboard

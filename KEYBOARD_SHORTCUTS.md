@@ -8,8 +8,9 @@ SnapQuery can be operated entirely with the keyboard - no mouse required!
 |----------|--------|
 | **Tab** | Move to next control |
 | **Shift+Tab** | Move to previous control |
-| **Ctrl+P** | Focus prompt input field |
+| **Ctrl+P** | Focus prompt input field / open prompt from Step 1 |
 | **Ctrl+R** | Focus response area |
+| **Ctrl+N** | Advance to next step / start text-only question |
 
 ## Main Actions
 
@@ -18,6 +19,7 @@ SnapQuery can be operated entirely with the keyboard - no mouse required!
 | **Ctrl+S** | Capture screenshot |
 | **Ctrl+Enter** or **Ctrl+Return** | Analyze screenshot with AI |
 | **Ctrl+C** | Copy response to clipboard |
+| **"Ask Text Question" button** | Skip screenshot and ask text-only (if enabled) |
 
 ## Window Control
 
@@ -36,7 +38,7 @@ SnapQuery can be operated entirely with the keyboard - no mouse required!
 ## Complete Workflow (Keyboard Only)
 
 1. **Show window**: `Ctrl+Shift+S` (if hidden) or click tray icon
-2. **Capture screenshot**: `Ctrl+S`
+2. **Capture screenshot**: `Ctrl+S` (or start a text-only question with `Ctrl+N` / **Ask Text Question** if enabled)
 3. **Focus prompt**: `Ctrl+P`
 4. **Type your question**: Type normally
 5. **Analyze**: `Ctrl+Enter`
@@ -61,6 +63,7 @@ When using Tab key, the focus moves in this order:
 - Text fields work normally (typing, selection, etc.)
 - Use **Tab** to quickly move between controls
 - **F1** always shows the full list of shortcuts
+- Text-only mode is optional; if disabled in config, `Ask Text Question` is hidden
 
 ## Customization
 
@@ -72,6 +75,7 @@ Keyboard shortcuts can be customized in `config/config.json`:
         "capture_screenshot": "Ctrl+S",
         "analyze": "Ctrl+Enter",
         "copy_response": "Ctrl+C",
+        "next_step": "Ctrl+N",
         "focus_prompt": "Ctrl+P",
         "focus_response": "Ctrl+R",
         "hide_window": "Esc",

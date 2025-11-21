@@ -14,7 +14,9 @@ All stealth features are configured in `config/config.json` under the `stealth_m
         "disguise_process_name": false,
         "hide_from_screen_share": true,
         "invisible_in_taskbar": true,
-        "invisible_in_alt_tab": true
+        "invisible_in_alt_tab": true,
+        "disable_notifications": true,
+        "suppress_error_dialogs": true
     }
 }
 ```
@@ -44,6 +46,20 @@ All stealth features are configured in `config/config.json` under the `stealth_m
 - **How**: Configurable system tray icon
 - **Effect**: Can completely remove tray icon for maximum stealth
 - **Config**: `hide_system_tray: true` (completely hides tray icon)
+
+### ✅ Silent Tray Notifications
+- **Status**: Implemented
+- **How**: Blocks all `QSystemTrayIcon.showMessage` calls
+- **Effect**: Prevents any Windows toast/notification center alerts
+- **Config**: `disable_notifications: true`
+- **Note**: Combine with `hide_system_tray` for full silence
+
+### ✅ Silent Error Dialogs
+- **Status**: Implemented
+- **How**: Replaces `QMessageBox` warnings/criticals with console logs
+- **Effect**: Prevents API/key/screenshot errors from appearing on-screen
+- **Config**: `suppress_error_dialogs: true`
+- **Note**: Messages still go to status bar/logging for debugging
 
 ### ✅ Click-Through Windows
 - **Status**: Implemented (infrastructure ready)
@@ -80,7 +96,9 @@ Enable maximum stealth by setting in `config/config.json`:
         "hide_system_tray": true,
         "hide_from_screen_share": true,
         "invisible_in_taskbar": true,
-        "invisible_in_alt_tab": true
+        "invisible_in_alt_tab": true,
+        "disable_notifications": true,
+        "suppress_error_dialogs": true
     }
 }
 ```
@@ -96,7 +114,9 @@ For complete invisibility:
         "disguise_process_name": true,
         "hide_from_screen_share": true,
         "invisible_in_taskbar": true,
-        "invisible_in_alt_tab": true
+        "invisible_in_alt_tab": true,
+        "disable_notifications": true,
+        "suppress_error_dialogs": true
     }
 }
 ```

@@ -81,6 +81,12 @@ class MainWindow(QMainWindow):
         self.tray_icon = None
         self.current_step = 1  # 1: Capture, 2: Prompt, 3: Response
         
+        self._allow_text_only = self.config.get("allow_text_only_queries", True)
+        self._text_only_mode = False
+        stealth_config = self.config.get("stealth_mode", {})
+        self._notifications_disabled = stealth_config.get("disable_notifications", False)
+        self._dialogs_disabled = stealth_config.get("suppress_error_dialogs", False)
+
         self._init_ai_client()
         self._init_ui()
         self._init_system_tray()
@@ -101,10 +107,14 @@ class MainWindow(QMainWindow):
         try:
             self.ai_client = AIFactory.create_client(self.config)
         except Exception as e:
-            QMessageBox.warning(
-                self,
+            try:
+                cfg_path = str(self.config.config_path)
+            except Exception:
+                cfg_path = "your config file"
+            self._show_dialog(
+                "warning",
                 "Configuration Error",
-                f"Failed to initialize AI client: {str(e)}\n\nPlease check your config/config.json file."
+                f"Failed to initialize AI client: {str(e)}\n\nPlease set your API key in:\n{cfg_path}"
             )
     
     def _init_ui(self):
@@ -246,7 +256,11 @@ class MainWindow(QMainWindow):
         self.screenshot_frame.setFrameStyle(QFrame.Shape.NoFrame)  # No frame for transparency
         screenshot_layout = QVBoxLayout(self.screenshot_frame)
         
-        step1_label = QLabel("Step 1: Capture Screenshot")
+        if self._allow_text_only:
+            step1_text = "Step 1: Capture Screenshot or Ask a Question"
+        else:
+            step1_text = "Step 1: Capture Screenshot"
+        step1_label = QLabel(step1_text)
         step1_label.setFont(QFont("Arial", 11, QFont.Weight.Bold))
         screenshot_layout.addWidget(step1_label)
         
@@ -282,6 +296,14 @@ class MainWindow(QMainWindow):
         self.next_to_prompt_btn.clicked.connect(self._move_to_prompt_step)
         self.next_to_prompt_btn.setVisible(False)
         step1_actions.addWidget(self.next_to_prompt_btn)
+        
+        if self._allow_text_only:
+            self.text_only_btn = QPushButton("💬 Ask Text Question")
+            self.text_only_btn.setMinimumHeight(35)
+            self.text_only_btn.clicked.connect(self._start_text_only_flow)
+            step1_actions.addWidget(self.text_only_btn)
+        else:
+            self.text_only_btn = None
         
         screenshot_layout.addLayout(step1_actions)
         
@@ -378,7 +400,7 @@ class MainWindow(QMainWindow):
         main_layout.addWidget(self.response_frame)
         
         # Status bar
-        self.statusBar().showMessage("Step 1: Capture a screenshot - Press F1 for keyboard shortcuts help")
+        self.statusBar().showMessage(self._step1_status_message())
         
         # Set tab order for keyboard navigation
         self._set_tab_order()
@@ -564,8 +586,20 @@ class MainWindow(QMainWindow):
         self._hotkeys.register(ks.get("analyze", "Ctrl+Enter"), lambda: self._analyze_screenshot(use_default_prompt=(self.current_step == 1)))
         # Also register Ctrl+Return (sometimes delivered instead of Enter)
         self._hotkeys.register("Ctrl+Return", lambda: self._analyze_screenshot(use_default_prompt=(self.current_step == 1)))
+        # Next step / text-only question
+        self._hotkeys.register(ks.get("next_step", "Ctrl+N"), self._handle_global_next_step)
+        if self._allow_text_only:
+            self._hotkeys.register(
+                ks.get("ask_text_question", "Ctrl+Shift+T"),
+                lambda: QTimer.singleShot(0, self._trigger_text_only_mode)
+            )
+        # Analyze follow-up while on response step
+        self._hotkeys.register(
+            ks.get("analyze_followup", "Ctrl+Shift+F"),
+            lambda: QTimer.singleShot(0, self._trigger_followup_analysis)
+        )
         # Focus prompt
-        self._hotkeys.register(ks.get("focus_prompt", "Ctrl+P"), lambda: self._move_to_prompt_step() if (self.current_step == 1 and self.current_image) else self._focus_prompt())
+        self._hotkeys.register(ks.get("focus_prompt", "Ctrl+P"), lambda: self._move_to_prompt_step() if self.current_step == 1 else self._focus_prompt())
         # Focus response
         self._hotkeys.register(ks.get("focus_response", "Ctrl+R"), lambda: self.response_output.setFocus())
         # Hide window
@@ -598,8 +632,12 @@ class MainWindow(QMainWindow):
         self.move(frame_geom.topLeft())
     
     def _move_to_prompt_step(self):
-        """Move to step 2: Show only prompt input."""
-        if self.current_step == 1 and self.current_image:
+        """Move to step 2: Show prompt input, via screenshot or text-only."""
+        if self.current_step != 1:
+            return
+        
+        if self.current_image:
+            self._text_only_mode = False
             self.current_step = 2
             
             # Hide step 1, show step 2
@@ -615,19 +653,80 @@ class MainWindow(QMainWindow):
             
             # Activate window
             QTimer.singleShot(100, lambda: self.activateWindow())
+        elif self._allow_text_only:
+            self._start_text_only_flow()
+    
+    def _start_text_only_flow(self):
+        """Enter step 2 without requiring a screenshot."""
+        if not self._allow_text_only:
+            return
+        
+        self._text_only_mode = True
+        self.current_image = None
+        self.current_step = 2
+        
+        self.screenshot_frame.setVisible(False)
+        self.prompt_frame.setVisible(True)
+        self.response_frame.setVisible(False)
+        
+        self.resize(450, 220)
+        self._position_top_left()
+        
+        self.prompt_input.clear()
+        self.prompt_input.setFocus()
+        self.statusBar().showMessage("Step 2: Enter your text-only question")
+        
+        QTimer.singleShot(100, lambda: self.activateWindow())
+    
+    def _trigger_text_only_mode(self):
+        """Ensure window is visible and start text-only flow."""
+        if not self._allow_text_only:
+            return
+        try:
+            if not self.isVisible():
+                self.show_window()
+        except Exception:
+            pass
+        self._start_text_only_flow()
+    
+    def _trigger_followup_analysis(self):
+        """Run follow-up analysis via shortcut or hotkey."""
+        if self.current_step == 3:
+            self._analyze_screenshot_from_followup()
+        else:
+            self._analyze_screenshot()
+    
+    def _handle_global_next_step(self):
+        """Trigger next-step/text-only flow from global Ctrl+N."""
+        try:
+            if not self.isVisible():
+                self.show_window()
+        except Exception:
+            pass
+        QTimer.singleShot(0, self._next_step)
     
     def _analyze_without_prompt(self):
         """Analyze screenshot directly without a prompt (uses default prompt)."""
-        if not self.current_image:
-            QMessageBox.warning(self, "No Screenshot", "Please capture a screenshot first (Step 1).")
-            return
+        if not self.current_image and not self._text_only_mode:
+            if self._allow_text_only:
+                if self.current_step == 1:
+                    # Move into text-only flow before analyzing
+                    self._start_text_only_flow()
+                    # Wait for user to enter text before analyzing
+                    return
+                else:
+                    # Already in prompt step - just mark as text-only
+                    self._text_only_mode = True
+            else:
+                self._show_dialog("warning", "No Screenshot", "Please capture a screenshot first (Step 1).")
+                return
         
         # Use empty prompt, which will trigger default behavior
         self._analyze_screenshot(use_default_prompt=True)
     
     def _next_step(self):
         """Move to next step based on current step."""
-        if self.current_step == 1 and self.current_image:
+        if self.current_step == 1:
             self._move_to_prompt_step()
         elif self.current_step == 2:
             # Check if prompt has text, then analyze (or allow empty)
@@ -641,6 +740,7 @@ class MainWindow(QMainWindow):
         """Reset to step 1 and start over."""
         self.current_step = 1
         self.current_image = None
+        self._text_only_mode = False
         
         # Hide step 2 and 3, show step 1
         self.prompt_frame.setVisible(False)
@@ -661,14 +761,25 @@ class MainWindow(QMainWindow):
         
         # Focus on capture button
         self.screenshot_btn.setFocus()
-        self.statusBar().showMessage("Step 1: Capture a screenshot")
+        self.statusBar().showMessage(self._step1_status_message())
+    
+    def _step1_status_message(self) -> str:
+        """Return the dynamic status bar message for step 1."""
+        if self._allow_text_only:
+            return "Step 1: Capture a screenshot or click 'Ask Text Question' - Press F1 for keyboard shortcuts help"
+        return "Step 1: Capture a screenshot - Press F1 for keyboard shortcuts help"
     
     def _set_tab_order(self):
         """Set tab order for keyboard navigation."""
         if hasattr(self, 'screenshot_btn'):
             # Tab order based on current step visibility
-            self.setTabOrder(self.screenshot_btn, self.next_to_prompt_btn)
-            self.setTabOrder(self.next_to_prompt_btn, self.prompt_input)
+            first_target = self.next_to_prompt_btn if hasattr(self, 'next_to_prompt_btn') else self.prompt_input
+            self.setTabOrder(self.screenshot_btn, first_target)
+            current = first_target
+            if self.text_only_btn:
+                self.setTabOrder(current, self.text_only_btn)
+                current = self.text_only_btn
+            self.setTabOrder(current, self.prompt_input)
             self.setTabOrder(self.prompt_input, self.submit_btn)
             self.setTabOrder(self.submit_btn, self.response_output)
             self.setTabOrder(self.response_output, self.copy_btn)
@@ -706,7 +817,7 @@ class MainWindow(QMainWindow):
         # Focus prompt input: Ctrl+P (or move to step 2 if at step 1)
         focus_prompt_shortcut = QShortcut(QKeySequence("Ctrl+P"), self)
         def focus_or_move_to_prompt():
-            if self.current_step == 1 and self.current_image:
+            if self.current_step == 1:
                 self._move_to_prompt_step()
             else:
                 self.prompt_input.setFocus()
@@ -715,6 +826,15 @@ class MainWindow(QMainWindow):
         # Next step shortcut: Ctrl+N
         next_step_shortcut = QShortcut(QKeySequence("Ctrl+N"), self)
         next_step_shortcut.activated.connect(self._next_step)
+        
+        # Ask Text Question shortcut: Ctrl+Shift+T
+        if self._allow_text_only:
+            ask_text_shortcut = QShortcut(QKeySequence("Ctrl+Shift+T"), self)
+            ask_text_shortcut.activated.connect(self._trigger_text_only_mode)
+        
+        # Analyze follow-up shortcut: Ctrl+Shift+F
+        followup_shortcut = QShortcut(QKeySequence("Ctrl+Shift+F"), self)
+        followup_shortcut.activated.connect(self._trigger_followup_analysis)
         
         # Focus response area: Ctrl+R
         focus_response_shortcut = QShortcut(QKeySequence("Ctrl+R"), self)
@@ -745,23 +865,29 @@ class MainWindow(QMainWindow):
 Keyboard Shortcuts:
 
 Step-by-Step Workflow:
-  Step 1: Capture screenshot with Ctrl+S
+  Step 1: Capture screenshot with Ctrl+S (or start text-only mode via "Ask Text Question")
   Step 2 (Optional): Enter prompt with Ctrl+N, or skip directly
   Step 3: View response, copy with Ctrl+C
   
   After Step 1, you can:
   - Analyze directly (Ctrl+Enter) - no prompt needed
   - Add a prompt first (Ctrl+N), then analyze
+  - Launch text-only mode (Ctrl+Shift+T or "Ask Text Question") to ask without screenshots
+  - Run follow-up analysis (Ctrl+Shift+F) after you receive a response
 
 Navigation:
   Tab / Shift+Tab          - Navigate between controls
   Ctrl+N                   - Move to next step
+  Ctrl+Shift+T             - Jump directly to Ask Text Question
+  Ctrl+Shift+F             - Analyze follow-up question
   Ctrl+P                   - Move to prompt step or focus prompt
   Ctrl+R                   - Focus response area
 
 Actions:
   Ctrl+S                   - Capture screenshot (Step 1)
   Ctrl+Enter / Ctrl+Return - Analyze screenshot with AI (Step 2)
+  Ctrl+Shift+T             - Start text-only question mode
+  Ctrl+Shift+F             - Analyze follow-up response
   Ctrl+Shift+C            - Copy full response to clipboard
   Ctrl+C                   - Copy (selection if text selected, else full response)
   
@@ -771,9 +897,41 @@ Window Control:
   Ctrl+Q                  - Quit application
   F1                      - Show this help
 
-Tip: Use Ctrl+N to progress through steps automatically!
+Tip: Use Ctrl+N to progress through steps automatically (starts text-only mode from Step 1 when enabled)!
         """
         QMessageBox.information(self, "Keyboard Shortcuts", help_text.strip())
+
+    def _show_tray_notification(
+        self,
+        title: str,
+        message: str,
+        icon: QSystemTrayIcon.MessageIcon = QSystemTrayIcon.MessageIcon.Information,
+        duration_ms: int = 2000
+    ):
+        """Display a tray notification if notifications are allowed."""
+        if self._notifications_disabled:
+            return
+        if not self.tray_icon:
+            return
+        try:
+            self.tray_icon.showMessage(title, message, icon, duration_ms)
+        except Exception as exc:
+            print(f"Tray notification failed: {exc}")
+
+    def _show_dialog(self, level: str, title: str, message: str):
+        """Show a QMessageBox unless dialogs are suppressed."""
+        if self._dialogs_disabled:
+            print(f"[{level.upper()}] {title}: {message}")
+            return
+        try:
+            if level == "info":
+                QMessageBox.information(self, title, message)
+            elif level == "warning":
+                QMessageBox.warning(self, title, message)
+            else:
+                QMessageBox.critical(self, title, message)
+        except Exception as exc:
+            print(f"Dialog display failed ({level}): {exc} -- {title}: {message}")
     
     def _init_system_tray(self):
         """Initialize system tray icon and menu."""
@@ -787,8 +945,8 @@ Tip: Use Ctrl+N to progress through steps automatically!
             return
         
         if not QSystemTrayIcon.isSystemTrayAvailable():
-            QMessageBox.critical(
-                self,
+            self._show_dialog(
+                "critical",
                 "System Tray",
                 "System tray is not available on this system."
             )
@@ -966,23 +1124,31 @@ Tip: Use Ctrl+N to progress through steps automatically!
         if not self.ai_client or not self.ai_client.is_configured():
             # Only show warning if window is visible
             if self.isVisible():
-                QMessageBox.warning(
-                    self,
+                try:
+                    cfg_path = str(self.config.config_path)
+                except Exception:
+                    cfg_path = "your config file"
+                self._show_dialog(
+                    "warning",
                     "API Key Required",
-                    "Please configure your API key in config/config.json\n\n"
-                    "Set the 'api_key' field with your Gemini API key."
+                    f"Please configure your API key in:\n{cfg_path}\n\nSet the 'api_key' field."
                 )
             # Show tray notification if window is hidden
             elif self.tray_icon:
-                self.tray_icon.showMessage(
+                try:
+                    cfg_path = str(self.config.config_path)
+                except Exception:
+                    cfg_path = "your config file"
+                self._show_tray_notification(
                     "SnapQuery - Configuration",
-                    "API key not configured. Please set it in config/config.json",
+                    f"API key not configured. Please set it in: {cfg_path}",
                     QSystemTrayIcon.MessageIcon.Warning,
                     5000
                 )
     
     def _capture_screenshot(self):
         """Capture full screen screenshot, hiding this window first."""
+        self._text_only_mode = False
         try:
             # Check if auto-hide on capture is enabled
             stealth_config = self.config.get("stealth_mode", {})
@@ -1005,16 +1171,18 @@ Tip: Use Ctrl+N to progress through steps automatically!
                 self.statusBar().showMessage("Capturing screenshot...")
                 self.current_image = self.screenshot_capture.capture_fullscreen()
                 if self.current_image:
+                    self._text_only_mode = False
+                if self.current_image:
                     self._display_screenshot(self.current_image)
                     self.statusBar().showMessage("Screenshot captured successfully")
                 else:
-                    QMessageBox.warning(self, "Error", "Failed to capture screenshot")
+                    self._show_dialog("warning", "Error", "Failed to capture screenshot")
                     self.statusBar().showMessage("Screenshot capture failed")
         except Exception as e:
             import traceback
             error_msg = f"Error capturing screenshot: {str(e)}"
             print(f"{error_msg}\n{traceback.format_exc()}")
-            QMessageBox.critical(self, "Capture Error", error_msg)
+            self._show_dialog("critical", "Capture Error", error_msg)
             self.statusBar().showMessage("Screenshot capture failed")
     
     def _do_capture_after_hide(self):
@@ -1025,6 +1193,8 @@ Tip: Use Ctrl+N to progress through steps automatically!
             
             # Capture screenshot while window is hidden
             self.current_image = self.screenshot_capture.capture_fullscreen()
+            if self.current_image:
+                self._text_only_mode = False
             
             if self.current_image:
                 # Display screenshot preview
@@ -1043,7 +1213,7 @@ Tip: Use Ctrl+N to progress through steps automatically!
                     # Stay hidden and show notification
                     self.statusBar().showMessage("Screenshot captured - Window hidden")
                     if self.tray_icon:
-                        self.tray_icon.showMessage(
+                        self._show_tray_notification(
                             "SnapQuery",
                             "Screenshot captured successfully! Window remains hidden.",
                             QSystemTrayIcon.MessageIcon.Information,
@@ -1059,7 +1229,7 @@ Tip: Use Ctrl+N to progress through steps automatically!
                 else:
                     # Window was already hidden, just show notification
                     if self.tray_icon:
-                        self.tray_icon.showMessage(
+                        self._show_tray_notification(
                             "SnapQuery",
                             "Screenshot captured successfully!",
                             QSystemTrayIcon.MessageIcon.Information,
@@ -1072,7 +1242,7 @@ Tip: Use Ctrl+N to progress through steps automatically!
                         self.show_window()
                     except Exception as e:
                         print(f"Error restoring window: {e}")
-                QMessageBox.warning(self, "Error", "Failed to capture screenshot")
+                self._show_dialog("warning", "Error", "Failed to capture screenshot")
                 self.statusBar().showMessage("Screenshot capture failed")
         except Exception as e:
             import traceback
@@ -1082,7 +1252,7 @@ Tip: Use Ctrl+N to progress through steps automatically!
             try:
                 if hasattr(self, '_was_visible_before_capture') and self._was_visible_before_capture:
                     self.show_window()
-                QMessageBox.critical(self, "Capture Error", error_msg)
+                self._show_dialog("critical", "Capture Error", error_msg)
             except:
                 pass
             self.statusBar().showMessage("Screenshot capture failed")
@@ -1118,7 +1288,7 @@ Tip: Use Ctrl+N to progress through steps automatically!
     def _analyze_screenshot(self, use_default_prompt=False, override_prompt: str | None = None):
         """Analyze screenshot with AI."""
         if not self.current_image:
-            QMessageBox.warning(self, "No Screenshot", "Please capture a screenshot first (Step 1).")
+            self._show_dialog("warning", "No Screenshot", "Please capture a screenshot first (Step 1).")
             return
         
         # Get prompt or use default
@@ -1171,10 +1341,10 @@ Tip: Use Ctrl+N to progress through steps automatically!
         self._position_center()
         
         if not self.ai_client or not self.ai_client.is_configured():
-            QMessageBox.warning(
-                self,
+            self._show_dialog(
+                "warning",
                 "Configuration Error",
-                "AI client is not properly configured. Please check your API key in config/config.json"
+                f"AI client is not properly configured. Please check your API key in:\n{str(self.config.config_path)}"
             )
             return
         
@@ -1221,7 +1391,7 @@ Tip: Use Ctrl+N to progress through steps automatically!
             import traceback
             print(f"Error starting analysis thread: {e}\n{traceback.format_exc()}")
             self.progress_bar.setVisible(False)
-            QMessageBox.critical(self, "Error", f"Failed to start analysis: {str(e)}")
+            self._show_dialog("critical", "Error", f"Failed to start analysis: {str(e)}")
             self.statusBar().showMessage("Failed to start analysis")
     
     def _on_analysis_complete(self, response: str):
@@ -1278,7 +1448,7 @@ Tip: Use Ctrl+N to progress through steps automatically!
         self._position_center()
         self.response_output.setPlainText(f"Error: {error_message}")
         self.statusBar().showMessage("Step 3: Analysis failed")
-        QMessageBox.warning(self, "Analysis Error", error_message)
+        self._show_dialog("warning", "Analysis Error", error_message)
         # Clear thread reference
         try:
             self.analysis_thread = None
@@ -1317,7 +1487,7 @@ Tip: Use Ctrl+N to progress through steps automatically!
             clipboard.setText(text)
             self.statusBar().showMessage("Response copied to clipboard")
         else:
-            QMessageBox.information(self, "Empty", "No response to copy")
+            self._show_dialog("info", "Empty", "No response to copy")
     
     def changeEvent(self, event):
         """Handle window state changes."""
@@ -1327,7 +1497,7 @@ Tip: Use Ctrl+N to progress through steps automatically!
                 self.hide()
                 self.show_action.setText("Show Window")
                 if self.tray_icon:
-                    self.tray_icon.showMessage(
+                    self._show_tray_notification(
                         "SnapQuery",
                         "Application minimized to system tray",
                         QSystemTrayIcon.MessageIcon.Information,

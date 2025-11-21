@@ -29,7 +29,7 @@ class OpenAIClient(AIClient):
     
     def analyze_image(
         self,
-        image: Image.Image,
+        image: Optional[Image.Image],
         prompt: str,
         max_tokens: int = 1000,
         temperature: float = 0.7
@@ -50,39 +50,43 @@ class OpenAIClient(AIClient):
             return None
         
         try:
-            # Convert image to base64
-            import base64
-            import io
+            # Build message parts
+            contents = [
+                {
+                    "type": "text",
+                    "text": prompt
+                }
+            ]
             
-            buffer = io.BytesIO()
-            # Convert RGBA to RGB if needed
-            if image.mode == 'RGBA':
-                rgb_image = Image.new('RGB', image.size, (255, 255, 255))
-                rgb_image.paste(image, mask=image.split()[3])
-                image = rgb_image
+            if image is not None:
+                import base64
+                import io
+                
+                buffer = io.BytesIO()
+                if image.mode == 'RGBA':
+                    rgb_image = Image.new('RGB', image.size, (255, 255, 255))
+                    rgb_image.paste(image, mask=image.split()[3])
+                    image = rgb_image
+                
+                image.save(buffer, format='JPEG', quality=85)
+                image_bytes = buffer.getvalue()
+                base64_image = base64.b64encode(image_bytes).decode('utf-8')
+                
+                contents.append(
+                    {
+                        "type": "image_url",
+                        "image_url": {
+                            "url": f"data:image/jpeg;base64,{base64_image}"
+                        }
+                    }
+                )
             
-            image.save(buffer, format='JPEG', quality=85)
-            image_bytes = buffer.getvalue()
-            base64_image = base64.b64encode(image_bytes).decode('utf-8')
-            
-            # Call OpenAI API
             response = self.client.chat.completions.create(
                 model=self.model,
                 messages=[
                     {
                         "role": "user",
-                        "content": [
-                            {
-                                "type": "text",
-                                "text": prompt
-                            },
-                            {
-                                "type": "image_url",
-                                "image_url": {
-                                    "url": f"data:image/jpeg;base64,{base64_image}"
-                                }
-                            }
-                        ]
+                        "content": contents
                     }
                 ],
                 max_tokens=max_tokens,
