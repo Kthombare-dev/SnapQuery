@@ -1,197 +1,138 @@
-"""Windows global hotkey manager using RegisterHotKey and native event filter."""
+"""Cross-platform global hotkey manager."""
 from __future__ import annotations
-
 import sys
-import ctypes
-from ctypes import wintypes
 from typing import Callable, Dict, Tuple
+from PyQt6.QtCore import QObject
 
-from PyQt6.QtCore import QObject, QAbstractNativeEventFilter, QAbstractEventDispatcher
+# Windows implementation using WinAPI
+if sys.platform == "win32":
+    import ctypes
+    from ctypes import wintypes
+    from PyQt6.QtCore import QAbstractNativeEventFilter, QAbstractEventDispatcher
 
+    class _WinHotkeyFilter(QAbstractNativeEventFilter):
+        def __init__(self, id_to_callback: Dict[int, Callable[[], None]]):
+            super().__init__()
+            self.id_to_callback = id_to_callback
 
-class _WinHotkeyFilter(QAbstractNativeEventFilter):
-    """Native event filter to capture WM_HOTKEY and dispatch callbacks."""
-
-    def __init__(self, id_to_callback: Dict[int, Callable[[], None]]):
-        super().__init__()
-        self.id_to_callback = id_to_callback
-
-    def nativeEventFilter(self, event_type: bytes, message: int) -> Tuple[bool, int]:
-        # Only handle Windows messages
-        if event_type != b"windows_generic_MSG":
+        def nativeEventFilter(self, event_type: bytes, message: int) -> Tuple[bool, int]:
+            if event_type != b"windows_generic_MSG":
+                return False, 0
+            try:
+                msg = MSG.from_address(int(message))
+                if msg.message == 0x0312: # WM_HOTKEY
+                    hotkey_id = int(msg.wParam)
+                    callback = self.id_to_callback.get(hotkey_id)
+                    if callback:
+                        callback()
+                        return True, 0
+            except Exception:
+                pass
             return False, 0
-        try:
-            # Safely read MSG struct from pointer address
-            msg = MSG.from_address(int(message))
-            if msg.message == WM_HOTKEY:
-                hotkey_id = int(msg.wParam)
-                callback = self.id_to_callback.get(hotkey_id)
-                if callback:
-                    callback()
-                    return True, 0
-        except Exception:
-            pass
-        return False, 0
 
+    class MSG(ctypes.Structure):
+        _fields_ = [
+            ("hwnd", wintypes.HWND),
+            ("message", wintypes.UINT),
+            ("wParam", wintypes.WPARAM),
+            ("lParam", wintypes.LPARAM),
+            ("time", wintypes.DWORD),
+            ("pt", wintypes.POINT),
+        ]
+
+# Linux implementation using pynput
+if sys.platform != "win32":
+    try:
+        from pynput import keyboard
+    except ImportError:
+        keyboard = None
 
 class GlobalHotkeyManager(QObject):
-    """Registers and manages global hotkeys on Windows.
-
-    Limitations: Windows only. No-op on other platforms.
-    """
+    """Registers and manages global hotkeys across platforms."""
 
     def __init__(self):
         super().__init__()
-        self._next_id = 1
         self._id_to_callback: Dict[int, Callable[[], None]] = {}
-        self._registered: Dict[Tuple[int, int], int] = {}
-        self._filter: _WinHotkeyFilter | None = None
-        self._user32 = None
-
+        self._registered: Dict[str, Any] = {}
+        
         if sys.platform == "win32":
-            self._setup_windows_api()
-
-    def _setup_windows_api(self):
-        self._user32 = ctypes.windll.user32
-        # Install native event filter once
-        self._filter = _WinHotkeyFilter(self._id_to_callback)
-        dispatcher = QAbstractEventDispatcher.instance()
-        if dispatcher is not None:
-            dispatcher.installNativeEventFilter(self._filter)
-        else:
-            # Defer installation until the event loop is ready
+            self._next_id = 1
+            self._win_registered: Dict[Tuple[int, int], int] = {}
+            self._user32 = ctypes.windll.user32
+            self._filter = _WinHotkeyFilter(self._id_to_callback)
             from PyQt6.QtCore import QTimer
-            QTimer.singleShot(0, self._install_filter_later)
+            QTimer.singleShot(0, self._install_win_filter)
+        else:
+            self._listener = None
+            self._hotkeys = {}
 
-    def _install_filter_later(self):
-        try:
-            dispatcher = QAbstractEventDispatcher.instance()
-            if dispatcher is not None and self._filter is not None:
-                dispatcher.installNativeEventFilter(self._filter)
-        except Exception:
-            pass
+    def _install_win_filter(self):
+        from PyQt6.QtCore import QAbstractEventDispatcher
+        dispatcher = QAbstractEventDispatcher.instance()
+        if dispatcher:
+            dispatcher.installNativeEventFilter(self._filter)
 
     def register(self, shortcut: str, callback: Callable[[], None]) -> bool:
-        """Register a global hotkey like 'Ctrl+S', 'Ctrl+Shift+S', 'Ctrl+Enter', 'Esc', 'F1'."""
-        if sys.platform != "win32":
-            return False
+        """Register a global hotkey."""
+        if sys.platform == "win32":
+            return self._register_windows(shortcut, callback)
+        else:
+            return self._register_linux(shortcut, callback)
+
+    def _register_windows(self, shortcut: str, callback: Callable[[], None]) -> bool:
         try:
-            modifiers, vk = parse_shortcut(shortcut)
+            modifiers, vk = self._parse_win_shortcut(shortcut)
             key = (modifiers, vk)
-            if key in self._registered:
+            if key in self._win_registered:
                 return True
             hotkey_id = self._next_id
             self._next_id += 1
-            ok = self._user32.RegisterHotKey(None, hotkey_id, modifiers, vk)
-            if ok:
+            if self._user32.RegisterHotKey(None, hotkey_id, modifiers, vk):
                 self._id_to_callback[hotkey_id] = callback
-                self._registered[key] = hotkey_id
+                self._win_registered[key] = hotkey_id
                 return True
-            else:
-                # Could not register (in use or unsupported); log to stdout for now
-                try:
-                    print(f"GlobalHotkeyManager: failed to register '{shortcut}' (mods={modifiers}, vk={vk})")
-                except Exception:
-                    pass
-                return False
+            return False
         except Exception:
             return False
 
+    def _register_linux(self, shortcut: str, callback: Callable[[], None]) -> bool:
+        if keyboard is None:
+            print("Linux Hotkeys: pynput not installed. Run 'pip install pynput'.")
+            return False
+        
+        # pynput uses <ctrl>+s format
+        linux_shortcut = shortcut.lower().replace("ctrl", "<ctrl>").replace("shift", "<shift>").replace("alt", "<alt>")
+        self._hotkeys[linux_shortcut] = callback
+        
+        if self._listener:
+            self._listener.stop()
+            
+        self._listener = keyboard.GlobalHotKeys(self._hotkeys)
+        self._listener.start()
+        return True
+
     def unregister_all(self):
-        if sys.platform != "win32":
-            return
-        try:
-            for (modifiers, vk), hotkey_id in list(self._registered.items()):
-                try:
-                    self._user32.UnregisterHotKey(None, hotkey_id)
-                except Exception:
-                    pass
-                self._id_to_callback.pop(hotkey_id, None)
-                self._registered.pop((modifiers, vk), None)
-        finally:
-            if self._filter is not None:
-                try:
-                    QAbstractEventDispatcher.instance().removeNativeEventFilter(self._filter)
-                except Exception:
-                    pass
-                self._filter = None
+        if sys.platform == "win32":
+            for (modifiers, vk), hotkey_id in list(self._win_registered.items()):
+                self._user32.UnregisterHotKey(None, hotkey_id)
+        elif hasattr(self, '_listener') and self._listener:
+            self._listener.stop()
 
-
-# Windows constants and structures
-MOD_ALT = 0x0001
-MOD_CONTROL = 0x0002
-MOD_SHIFT = 0x0004
-MOD_WIN = 0x0008
-
-WM_HOTKEY = 0x0312
-
-
-class MSG(ctypes.Structure):
-    _fields_ = [
-        ("hwnd", wintypes.HWND),
-        ("message", wintypes.UINT),
-        ("wParam", wintypes.WPARAM),
-        ("lParam", wintypes.LPARAM),
-        ("time", wintypes.DWORD),
-        ("pt", wintypes.POINT),
-    ]
-
-
-VK_RETURN = 0x0D
-VK_ESCAPE = 0x1B
-VK_S = ord("S")
-VK_P = ord("P")
-VK_R = ord("R")
-VK_N = ord("N")
-VK_H = ord("H")
-VK_Q = ord("Q")
-VK_C = ord("C")
-VK_F1 = 0x70
-
-
-def parse_shortcut(shortcut: str) -> Tuple[int, int]:
-    """Parse a limited set of shortcuts into (modifiers, vk)."""
-    parts = [p.strip() for p in shortcut.split("+")]
-    modifiers = 0
-    key = None
-    for p in parts:
-        up = p.upper()
-        if up in ("CTRL", "CONTROL"):
-            modifiers |= MOD_CONTROL
-        elif up == "SHIFT":
-            modifiers |= MOD_SHIFT
-        elif up in ("ALT",):
-            modifiers |= MOD_ALT
-        elif up in ("WIN", "META"): 
-            modifiers |= MOD_WIN
-        else:
-            key = up
-
-    if key is None:
-        raise ValueError("No key in shortcut")
-
-    # Map special keys
-    special_map = {
-        "ENTER": VK_RETURN,
-        "RETURN": VK_RETURN,
-        "ESC": VK_ESCAPE,
-        "ESCAPE": VK_ESCAPE,
-        "F1": VK_F1,
-        "S": VK_S,
-        "P": VK_P,
-        "R": VK_R,
-        "N": VK_N,
-        "H": VK_H,
-        "Q": VK_Q,
-        "C": VK_C,
-    }
-    if key in special_map:
-        vk = special_map[key]
-    elif len(key) == 1 and "A" <= key <= "Z":
-        vk = ord(key)
-    else:
-        raise ValueError(f"Unsupported key: {key}")
-
-    return modifiers, vk
-
-
+    def _parse_win_shortcut(self, shortcut: str) -> Tuple[int, int]:
+        # Minimal extraction of the original Win-specific parsing for internal use
+        MOD_CONTROL = 0x0002
+        MOD_SHIFT = 0x0004
+        MOD_ALT = 0x0001
+        
+        parts = [p.strip().upper() for p in shortcut.split("+")]
+        modifiers = 0
+        vk = 0
+        for p in parts:
+            if p in ("CTRL", "CONTROL"): modifiers |= MOD_CONTROL
+            elif p == "SHIFT": modifiers |= MOD_SHIFT
+            elif p == "ALT": modifiers |= MOD_ALT
+            elif len(p) == 1: vk = ord(p)
+            elif p == "ENTER": vk = 0x0D
+            elif p == "ESC": vk = 0x1B
+            elif p == "F1": vk = 0x70
+        return modifiers, vk

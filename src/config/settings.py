@@ -23,8 +23,13 @@ class ConfigManager:
         if config_path is None:
             # Prefer repo config during development if present
             dev_root = Path(__file__).parent.parent.parent
+            # Check root config.json first (user preference)
+            root_candidate = dev_root / "config.json"
             dev_candidate = dev_root / "config" / "config.json"
-            if dev_candidate.exists():
+            
+            if root_candidate.exists():
+                config_path = root_candidate
+            elif dev_candidate.exists():
                 config_path = dev_candidate
             else:
                 # Resolve per-user config location for frozen/installed runs

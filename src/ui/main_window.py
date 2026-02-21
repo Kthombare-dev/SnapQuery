@@ -17,10 +17,9 @@ import io
 from ..core.screenshot import ScreenshotCapture
 from ..core.ai_factory import AIFactory
 from ..config.settings import ConfigManager
-from ..utils.windows_capture_blocker import (
+from ..utils.capture_blocker import (
     block_window_from_capture,
-    get_window_handle,
-    is_windows_version_supported
+    get_window_handle
 )
 from ..utils.global_hotkeys import GlobalHotkeyManager
 from .animated_logo import AnimatedLogo
@@ -208,8 +207,7 @@ class MainWindow(QMainWindow):
         
         # Block window from screen capture/sharing (Zoom, Teams, Meet, etc.)
         # This must be done after window is created
-        if sys.platform == "win32":
-            self._block_from_screen_capture()
+        self._block_from_screen_capture()
         
         # Central widget
         central_widget = QWidget()
@@ -298,7 +296,7 @@ class MainWindow(QMainWindow):
         step1_actions.addWidget(self.next_to_prompt_btn)
         
         if self._allow_text_only:
-            self.text_only_btn = QPushButton("💬 Ask Text Question")
+            self.text_only_btn = QPushButton("💬 Ask Text Question (Ctrl+N)")
             self.text_only_btn.setMinimumHeight(35)
             self.text_only_btn.clicked.connect(self._start_text_only_flow)
             step1_actions.addWidget(self.text_only_btn)
@@ -703,7 +701,15 @@ class MainWindow(QMainWindow):
                 self.show_window()
         except Exception:
             pass
-        QTimer.singleShot(0, self._next_step)
+        QTimer.singleShot(0, self._handle_next_step_action)
+
+    def _handle_next_step_action(self):
+        """Logic for next step action, separated for safer timer execution."""
+        if self.current_step == 1 and self._allow_text_only and not self.current_image:
+            # If in step 1 with no image, Ctrl+N means 'Open Text Chat'
+            self._start_text_only_flow()
+        else:
+            self._next_step()
     
     def _analyze_without_prompt(self):
         """Analyze screenshot directly without a prompt (uses default prompt)."""
@@ -766,8 +772,8 @@ class MainWindow(QMainWindow):
     def _step1_status_message(self) -> str:
         """Return the dynamic status bar message for step 1."""
         if self._allow_text_only:
-            return "Step 1: Capture a screenshot or click 'Ask Text Question' - Press F1 for keyboard shortcuts help"
-        return "Step 1: Capture a screenshot - Press F1 for keyboard shortcuts help"
+            return "Step 1: Capture a screenshot (Ctrl+S) or Press Ctrl+N for Text Chat"
+        return "Step 1: Capture a screenshot (Ctrl+S) - Press F1 for help"
     
     def _set_tab_order(self):
         """Set tab order for keyboard navigation."""
@@ -1148,7 +1154,11 @@ Tip: Use Ctrl+N to progress through steps automatically (starts text-only mode f
     
     def _capture_screenshot(self):
         """Capture full screen screenshot, hiding this window first."""
-        self._text_only_mode = False
+        # If in text-only mode or step 2/3, reset flags to allow capture flow
+        if self._text_only_mode or self.current_step != 1:
+            self._text_only_mode = False
+            # We don't necessarily reset current_step yet, as we might keep the prompt if they typed one
+        
         try:
             # Check if auto-hide on capture is enabled
             stealth_config = self.config.get("stealth_mode", {})
@@ -1172,7 +1182,6 @@ Tip: Use Ctrl+N to progress through steps automatically (starts text-only mode f
                 self.current_image = self.screenshot_capture.capture_fullscreen()
                 if self.current_image:
                     self._text_only_mode = False
-                if self.current_image:
                     self._display_screenshot(self.current_image)
                     self.statusBar().showMessage("Screenshot captured successfully")
                 else:
@@ -1262,7 +1271,14 @@ Tip: Use Ctrl+N to progress through steps automatically (starts text-only mode f
         try:
             # Show screenshot label
             self.screenshot_label.setVisible(True)
+            self.analyze_direct_btn.setVisible(True)
+            self.next_to_prompt_btn.setVisible(True)
             
+            # Switch back to step 1 look if we were in text mode
+            self.screenshot_frame.setVisible(True)
+            self.prompt_frame.setVisible(False)
+            self.current_step = 1
+
             # Resize for preview
             preview_size = QSize(400, 200)
             image.thumbnail((preview_size.width(), preview_size.height()), Image.Resampling.LANCZOS)
