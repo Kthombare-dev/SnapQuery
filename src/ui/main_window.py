@@ -3,8 +3,9 @@ from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QPushButton, QTextEdit, QLabel, QMessageBox,
     QScrollArea, QProgressBar, QFrame, QApplication,
-    QSystemTrayIcon, QMenu
+    QSystemTrayIcon, QMenu, QTabWidget, QTabBar
 )
+
 from PyQt6.QtCore import Qt, QThread, pyqtSignal, QSize, QTimer, QEvent, QPoint
 import sys
 from PyQt6.QtGui import (
@@ -15,15 +16,53 @@ from PIL import Image
 import io
 
 from ..core.screenshot import ScreenshotCapture
+from ..core.scrolling_screenshot import ScrollingScreenshotCapture
 from ..core.ai_factory import AIFactory
 from ..config.settings import ConfigManager
 from ..utils.capture_blocker import (
     block_window_from_capture,
-    get_window_handle
+    get_window_handle,
+    is_windows_version_supported
 )
+
 from ..utils.global_hotkeys import GlobalHotkeyManager
+from ..utils.code_extractor import extract_code_block, parse_solution_sections
 from .animated_logo import AnimatedLogo
 from .app_icon import get_app_icon
+from .region_selector import RegionSelector
+
+
+
+class ScrollingCaptureThread(QThread):
+    """Thread for running auto-scrolling full-page website screenshot capture."""
+    
+    finished = pyqtSignal(object)  # Emits PIL Image object
+    progress = pyqtSignal(int, int) # Emits current_step, total_steps
+    error = pyqtSignal(str)     # Emits error message
+
+    def __init__(self, max_scrolls=12, scroll_delay=0.45):
+        super().__init__()
+        self.max_scrolls = max_scrolls
+        self.scroll_delay = scroll_delay
+
+    def run(self):
+        try:
+            capturer = ScrollingScreenshotCapture()
+            
+            def on_progress(curr, total):
+                self.progress.emit(curr, total)
+                
+            img = capturer.capture_scrolling_fullpage(
+                max_scrolls=self.max_scrolls,
+                scroll_delay=self.scroll_delay,
+                progress_callback=on_progress
+            )
+            if img:
+                self.finished.emit(img)
+            else:
+                self.error.emit("Failed to capture scrolling full-page screenshot.")
+        except Exception as e:
+            self.error.emit(f"Scrolling capture error: {str(e)}")
 
 
 class AIAnalysisThread(QThread):
@@ -74,11 +113,14 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.config = ConfigManager()
         self.screenshot_capture = ScreenshotCapture()
+        self.region_selector = None
         self.ai_client = None
         self.current_image = None
         self.analysis_thread = None
         self.tray_icon = None
         self.current_step = 1  # 1: Capture, 2: Prompt, 3: Response
+        self._last_followup_question = None
+
         
         self._allow_text_only = self.config.get("allow_text_only_queries", True)
         self._text_only_mode = False
@@ -262,11 +304,25 @@ class MainWindow(QMainWindow):
         step1_label.setFont(QFont("Arial", 11, QFont.Weight.Bold))
         screenshot_layout.addWidget(step1_label)
         
-        screenshot_btn = QPushButton("📷 Capture (Ctrl+S)")
+        capture_btn_layout = QHBoxLayout()
+        
+        scroll_btn = QPushButton("📜 Full Page Auto-Scroll (Ctrl+Shift+A)")
+        scroll_btn.setMinimumHeight(45)
+        scroll_btn.setToolTip("Auto-scrolls down website page to capture till the end section")
+        scroll_btn.clicked.connect(self._capture_scrolling_screenshot)
+        capture_btn_layout.addWidget(scroll_btn)
+        self.scroll_btn = scroll_btn  # Store reference
+        
+        screenshot_btn = QPushButton("📷 Full Screen (Ctrl+S)")
         screenshot_btn.setMinimumHeight(45)
+        screenshot_btn.setToolTip("Capture current visible desktop screen")
         screenshot_btn.clicked.connect(self._capture_screenshot)
-        screenshot_layout.addWidget(screenshot_btn)
-        self.screenshot_btn = screenshot_btn  # Store reference
+        capture_btn_layout.addWidget(screenshot_btn)
+        self.screenshot_btn = screenshot_btn
+        
+        screenshot_layout.addLayout(capture_btn_layout)
+
+
         
         # Screenshot preview (hidden initially, shown after capture)
         self.screenshot_label = QLabel()
@@ -338,30 +394,89 @@ class MainWindow(QMainWindow):
         self.progress_bar.setVisible(False)
         main_layout.addWidget(self.progress_bar)
         
-        # Step 3: Response section (hidden initially)
+        # Step 3: Response / Solution section (hidden initially)
         self.response_frame = QFrame()
-        self.response_frame.setFrameStyle(QFrame.Shape.NoFrame)  # No frame for transparency
+        self.response_frame.setFrameStyle(QFrame.Shape.NoFrame)
         self.response_frame.setVisible(False)
         response_layout = QVBoxLayout(self.response_frame)
         
-        step3_label = QLabel("Step 3: AI Response")
+        step3_label = QLabel("Step 3: Solution & Problem Analysis")
         step3_label.setFont(QFont("Arial", 11, QFont.Weight.Bold))
         response_layout.addWidget(step3_label)
         
+        # Tabbed Solution Viewer matching Interview Coder
+        self.solution_tabs = QTabWidget()
+        self.solution_tabs.setStyleSheet("""
+            QTabWidget::pane {
+                border: 1px solid rgba(255, 255, 255, 30);
+                background-color: rgba(10, 10, 15, 200);
+                border-radius: 6px;
+            }
+            QTabBar::tab {
+                background: rgba(30, 30, 40, 180);
+                color: #ddd;
+                padding: 8px 14px;
+                border-top-left-radius: 4px;
+                border-top-right-radius: 4px;
+                font-weight: bold;
+            }
+            QTabBar::tab:selected {
+                background: rgba(70, 130, 180, 220);
+                color: white;
+            }
+        """)
+
+        # Tab 1: Solution Code
+        self.code_tab = QWidget()
+        code_layout = QVBoxLayout(self.code_tab)
+        self.code_output = QTextEdit()
+        self.code_output.setReadOnly(True)
+        self.code_output.setPlaceholderText("Solution code will appear here...")
+        self.code_output.setStyleSheet("font-family: Consolas, monospace; font-size: 13px; color: #a6e22e; background-color: rgba(5, 5, 10, 220);")
+        code_layout.addWidget(self.code_output)
+        
+        copy_code_btn = QPushButton("📋 Copy Solution Code (Ctrl+Shift+C)")
+        copy_code_btn.setMinimumHeight(32)
+        copy_code_btn.setToolTip("1-click copy clean code for LeetCode/CoderPad")
+        copy_code_btn.clicked.connect(self._copy_code_only)
+        self.copy_code_btn = copy_code_btn  # Store reference for responsive text
+        code_layout.addWidget(copy_code_btn)
+
+        
+        self.solution_tabs.addTab(self.code_tab, "💻 Solution Code")
+
+        # Tab 2: Approach & Explanation
+        self.approach_tab = QWidget()
+        approach_layout = QVBoxLayout(self.approach_tab)
+        self.approach_output = QTextEdit()
+        self.approach_output.setReadOnly(True)
+        self.approach_output.setPlaceholderText("Thought process & approach explanation...")
+        self.approach_output.setStyleSheet("font-size: 12px; color: #f8f8f2;")
+        approach_layout.addWidget(self.approach_output)
+        self.solution_tabs.addTab(self.approach_tab, "🧠 Approach & Talking Points")
+
+        # Tab 3: Complexity Analysis
+        self.complexity_tab = QWidget()
+        complexity_layout = QVBoxLayout(self.complexity_tab)
+        self.complexity_output = QTextEdit()
+        self.complexity_output.setReadOnly(True)
+        self.complexity_output.setPlaceholderText("Time & Space Complexity analysis...")
+        self.complexity_output.setStyleSheet("font-size: 13px; font-weight: bold; color: #66d9ef;")
+        complexity_layout.addWidget(self.complexity_output)
+        self.solution_tabs.addTab(self.complexity_tab, "⏱️ Complexity Analysis")
+
+        # Tab 4: Full Response Transcript
+        self.transcript_tab = QWidget()
+        transcript_layout = QVBoxLayout(self.transcript_tab)
         self.response_output = QTextEdit()
         self.response_output.setReadOnly(True)
-        self.response_output.setPlaceholderText("AI response will appear here...")
-        self.response_output.setMinimumHeight(250)
-        self.response_output.setMaximumHeight(400)
-        # Increase response font weight and size
-        try:
-            resp_font = QFont()
-            resp_font.setPointSize(11)
-            resp_font.setBold(True)
-            self.response_output.setFont(resp_font)
-        except Exception:
-            pass
-        response_layout.addWidget(self.response_output)
+        self.response_output.setPlaceholderText("Full AI response transcript...")
+        self.response_output.setStyleSheet("font-size: 12px; color: #f8f8f2;")
+        transcript_layout.addWidget(self.response_output)
+        self.solution_tabs.addTab(self.transcript_tab, "📝 Full Transcript")
+
+        response_layout.addWidget(self.solution_tabs)
+
         
         # Follow-up prompt area to continue from the same response
         followup_label = QLabel("Continue: Ask a follow-up question")
@@ -432,16 +547,38 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
         if not prompt_text:
-            # If empty, fall back to default behavior
-            self._analyze_screenshot()
+            return
+
+        # Include recent conversation context
+        recent_context = ""
+        try:
+            recent_context = self.response_output.toPlainText().strip()
+        except Exception:
+            pass
+
+        if recent_context:
+            augmented_prompt = (
+                f"Context of Previous Conversation and Recent Answer:\n{recent_context}\n\n"
+                f"User Follow-up Question: {prompt_text}\n\n"
+                f"Please answer the user's follow-up question directly referring to the previous conversation and recent answer."
+            )
         else:
-            # Run analysis using the follow-up text
-            self._analyze_screenshot(use_default_prompt=False, override_prompt=prompt_text)
+            augmented_prompt = prompt_text
+
+        self._last_followup_question = prompt_text
+        try:
+            self.followup_input.clear()
+        except Exception:
+            pass
+
+        # Run analysis using the follow-up text with context
+        self._analyze_screenshot(use_default_prompt=False, override_prompt=augmented_prompt)
+
 
     def _enable_drag_anywhere(self):
         try:
             # Install event filters on non-text interactive children to allow dragging
-            exclude_types = (QTextEdit, QPushButton, QProgressBar, QScrollArea)
+            exclude_types = (QTextEdit, QPushButton, QProgressBar, QScrollArea, QTabWidget, QTabBar)
             root = self.centralWidget()
             if root is None:
                 return
@@ -458,8 +595,12 @@ class MainWindow(QMainWindow):
 
     def eventFilter(self, obj, event):
         try:
+            if isinstance(obj, (QTextEdit, QPushButton, QProgressBar, QScrollArea, QTabWidget, QTabBar)):
+                return False
+
             RESIZE_MARGIN = 8
             if event.type() == QEvent.Type.MouseButtonPress:
+
                 if hasattr(event, 'button') and event.button() == Qt.MouseButton.LeftButton:
                     gp = getattr(event, 'globalPosition', None)
                     if gp is not None:
@@ -576,15 +717,27 @@ class MainWindow(QMainWindow):
         self._hotkeys = GlobalHotkeyManager()
         ks = self.config.get("keyboard_shortcuts", {})
 
-        # Capture screenshot
+        # Interview Coder Stealth Toggle: Ctrl+B (Show/Hide Window Overlay)
+        self._hotkeys.register("Ctrl+B", lambda: QTimer.singleShot(0, self._toggle_visibility))
+
+        # Capture screenshot: Ctrl+S or Ctrl+H (Interview Coder shortcut)
         self._hotkeys.register(ks.get("capture_screenshot", "Ctrl+S"), lambda: self._capture_screenshot())
-        # Fallback capture if Ctrl+S is blocked by another app
-        self._hotkeys.register("Ctrl+Shift+S", lambda: self._capture_screenshot())
-        # Analyze
+        self._hotkeys.register("Ctrl+H", lambda: self._capture_screenshot())
+
+        # Auto-scroll full page capture: Ctrl+Shift+A
+        self._hotkeys.register("Ctrl+Shift+A", lambda: self._capture_scrolling_screenshot())
+
+        # Analyze / Generate Solution: Ctrl+Enter / Ctrl+Return
         self._hotkeys.register(ks.get("analyze", "Ctrl+Enter"), lambda: self._analyze_screenshot(use_default_prompt=(self.current_step == 1)))
-        # Also register Ctrl+Return (sometimes delivered instead of Enter)
         self._hotkeys.register("Ctrl+Return", lambda: self._analyze_screenshot(use_default_prompt=(self.current_step == 1)))
-        # Next step / text-only question
+
+        # 1-Click Copy Code: Ctrl+Shift+C
+        self._hotkeys.register("Ctrl+Shift+C", lambda: QTimer.singleShot(0, self._copy_code_only))
+
+        # Reset Workflow: Ctrl+R
+        self._hotkeys.register("Ctrl+R", lambda: QTimer.singleShot(0, self._reset_workflow))
+
+        # Next step / text-only question: Ctrl+N
         self._hotkeys.register(ks.get("next_step", "Ctrl+N"), self._handle_global_next_step)
         if self._allow_text_only:
             self._hotkeys.register(
@@ -598,16 +751,23 @@ class MainWindow(QMainWindow):
         )
         # Focus prompt
         self._hotkeys.register(ks.get("focus_prompt", "Ctrl+P"), lambda: self._move_to_prompt_step() if self.current_step == 1 else self._focus_prompt())
-        # Focus response
-        self._hotkeys.register(ks.get("focus_response", "Ctrl+R"), lambda: self.response_output.setFocus())
-        # Hide window
+        # Hide window: Esc
         self._hotkeys.register(ks.get("hide_window", "Esc"), lambda: self.hide_window())
-        # Show window
-        self._hotkeys.register(ks.get("show_window", "Ctrl+Shift+S"), lambda: self.show_window())
-        # Quit
+        # Quit: Ctrl+Q
         self._hotkeys.register(ks.get("quit", "Ctrl+Q"), lambda: QApplication.quit())
-        # Help
+        # Help: F1
         self._hotkeys.register(ks.get("help", "F1"), lambda: self._show_keyboard_help())
+
+    def _toggle_visibility(self):
+        """Toggle window show/hide overlay (Interview Coder Ctrl+B feature)."""
+        try:
+            if self.isVisible() and not self.isMinimized():
+                self.hide_window()
+            else:
+                self.show_window()
+        except Exception as e:
+            print(f"Error toggling visibility: {e}")
+
 
     def _focus_prompt(self):
         try:
@@ -802,6 +962,11 @@ class MainWindow(QMainWindow):
         capture_shortcut = QShortcut(QKeySequence("Ctrl+S"), self)
         capture_shortcut.activated.connect(self._capture_screenshot)
         
+        # Auto-scrolling full page capture: Ctrl+Shift+A
+        scroll_shortcut = QShortcut(QKeySequence("Ctrl+Shift+A"), self)
+        scroll_shortcut.activated.connect(self._capture_scrolling_screenshot)
+
+        
         # Analyze with AI: Ctrl+Enter (works from any step)
         analyze_shortcut = QShortcut(QKeySequence("Ctrl+Return"), self)
         analyze_shortcut.activated.connect(lambda: self._analyze_screenshot(use_default_prompt=(self.current_step == 1)))
@@ -868,44 +1033,27 @@ class MainWindow(QMainWindow):
     def _show_keyboard_help(self):
         """Show keyboard shortcuts help dialog."""
         help_text = """
-Keyboard Shortcuts:
+Interview Coder Shortcuts & Features:
 
-Step-by-Step Workflow:
-  Step 1: Capture screenshot with Ctrl+S (or start text-only mode via "Ask Text Question")
-  Step 2 (Optional): Enter prompt with Ctrl+N, or skip directly
-  Step 3: View response, copy with Ctrl+C
-  
-  After Step 1, you can:
-  - Analyze directly (Ctrl+Enter) - no prompt needed
-  - Add a prompt first (Ctrl+N), then analyze
-  - Launch text-only mode (Ctrl+Shift+T or "Ask Text Question") to ask without screenshots
-  - Run follow-up analysis (Ctrl+Shift+F) after you receive a response
+Stealth & Overlay:
+  Ctrl+B                   - Toggle Show/Hide Overlay Window (Stealth Toggle)
+  Esc                      - Minimize Overlay Window
 
-Navigation:
-  Tab / Shift+Tab          - Navigate between controls
-  Ctrl+N                   - Move to next step
-  Ctrl+Shift+T             - Jump directly to Ask Text Question
-  Ctrl+Shift+F             - Analyze follow-up question
-  Ctrl+P                   - Move to prompt step or focus prompt
-  Ctrl+R                   - Focus response area
+Screen Capture:
+  Ctrl+H / Ctrl+S         - Capture Problem Statement Screenshot
+  Ctrl+Shift+A             - Auto-Scroll Full Page Website Capture (till end section)
+  Ctrl+Shift+R             - Interactive Region Snipping Tool
 
-Actions:
-  Ctrl+S                   - Capture screenshot (Step 1)
-  Ctrl+Enter / Ctrl+Return - Analyze screenshot with AI (Step 2)
-  Ctrl+Shift+T             - Start text-only question mode
-  Ctrl+Shift+F             - Analyze follow-up response
-  Ctrl+Shift+C            - Copy full response to clipboard
-  Ctrl+C                   - Copy (selection if text selected, else full response)
-  
-Window Control:
-  Esc / Ctrl+H            - Minimize window
-  Ctrl+Shift+S            - Show window
-  Ctrl+Q                  - Quit application
-  F1                      - Show this help
-
-Tip: Use Ctrl+N to progress through steps automatically (starts text-only mode from Step 1 when enabled)!
+Solution & Execution:
+  Ctrl+Enter / Ctrl+Return - Process & Generate AI Solution
+  Ctrl+Shift+C             - 1-Click Copy Clean Solution Code (for LeetCode/CoderPad)
+  Ctrl+Shift+F             - Ask Follow-up Question
+  Ctrl+R                   - Reset Application / Clear Solution
+  Ctrl+Q                   - Quit Application
+  F1                       - Show Help
         """
-        QMessageBox.information(self, "Keyboard Shortcuts", help_text.strip())
+        QMessageBox.information(self, "Interview Coder Shortcuts", help_text.strip())
+
 
     def _show_tray_notification(
         self,
@@ -1124,6 +1272,81 @@ Tip: Use Ctrl+N to progress through steps automatically (starts text-only mode f
         # Re-apply capture blocking when window is shown
         if sys.platform == "win32":
             QTimer.singleShot(50, self._apply_capture_block)
+        self._update_responsive_button_texts()
+
+    def resizeEvent(self, event):
+        """Handle window resize event to keep all button texts readable."""
+        super().resizeEvent(event)
+        self._update_responsive_button_texts()
+
+    def _update_responsive_button_texts(self):
+        """Adapt button labels while ensuring keyboard shortcuts are always clearly visible."""
+        w = self.width()
+
+        # 1. Scroll Button
+        if getattr(self, 'scroll_btn', None):
+            if w >= 420:
+                self.scroll_btn.setText("📜 Full Page Auto-Scroll (Ctrl+Shift+A)")
+            else:
+                self.scroll_btn.setText("📜 Auto-Scroll (Ctrl+Shift+A)")
+
+        # 2. Screenshot Button
+        if getattr(self, 'screenshot_btn', None):
+            if w >= 420:
+                self.screenshot_btn.setText("📷 Full Screen (Ctrl+S)")
+            else:
+                self.screenshot_btn.setText("📷 Capture (Ctrl+S)")
+
+        # 3. Analyze Directly Button
+        if getattr(self, 'analyze_direct_btn', None):
+            if w >= 420:
+                self.analyze_direct_btn.setText("🔍 Analyze Directly (Ctrl+Enter)")
+            else:
+                self.analyze_direct_btn.setText("🔍 Analyze (Ctrl+Enter)")
+
+        # 4. Add Prompt Button
+        if getattr(self, 'next_to_prompt_btn', None):
+            if w >= 420:
+                self.next_to_prompt_btn.setText("✏️ Add Prompt (Ctrl+N)")
+            else:
+                self.next_to_prompt_btn.setText("✏️ Prompt (Ctrl+N)")
+
+        # 5. Text Only Button
+        if getattr(self, 'text_only_btn', None):
+            if w >= 420:
+                self.text_only_btn.setText("💬 Ask Text Question (Ctrl+N)")
+            else:
+                self.text_only_btn.setText("💬 Text Chat (Ctrl+N)")
+
+        # 6. Copy Code Button
+        if getattr(self, 'copy_code_btn', None):
+            if w >= 420:
+                self.copy_code_btn.setText("📋 Copy Solution Code (Ctrl+Shift+C)")
+            else:
+                self.copy_code_btn.setText("📋 Copy Code (Ctrl+Shift+C)")
+
+        # 7. Follow-up Button
+        if getattr(self, 'followup_analyze_btn', None):
+            if w >= 420:
+                self.followup_analyze_btn.setText("🔁 Analyze Follow-up (Ctrl+Shift+F)")
+            else:
+                self.followup_analyze_btn.setText("🔁 Follow-up (Ctrl+Shift+F)")
+
+        # 8. Copy Response Button
+        if getattr(self, 'copy_btn', None):
+            if w >= 420:
+                self.copy_btn.setText("📋 Copy Response (Ctrl+C)")
+            else:
+                self.copy_btn.setText("📋 Copy (Ctrl+C)")
+
+        # 9. Reset Button
+        if getattr(self, 'reset_btn', None):
+            if w >= 420:
+                self.reset_btn.setText("🔄 Start Over (Ctrl+R)")
+            else:
+                self.reset_btn.setText("🔄 Reset (Ctrl+R)")
+
+
     
     def _check_configuration(self):
         """Check if API key is configured."""
@@ -1152,7 +1375,138 @@ Tip: Use Ctrl+N to progress through steps automatically (starts text-only mode f
                     5000
                 )
     
+    def _capture_scrolling_screenshot(self):
+        """Auto-scroll website down to capture full page till end section."""
+        if self._text_only_mode or self.current_step != 1:
+            self._text_only_mode = False
+
+        try:
+            stealth_config = self.config.get("stealth_mode", {})
+            auto_hide = stealth_config.get("auto_hide_on_capture", True)
+
+            was_visible = self.isVisible()
+            self._was_visible_before_capture = was_visible
+
+            if auto_hide and was_visible:
+                self.statusBar().showMessage("Hiding window and starting full-page website auto-scroll...")
+                self.hide()
+                QApplication.processEvents()
+                QTimer.singleShot(250, self._start_scrolling_capture_thread)
+            else:
+                self._start_scrolling_capture_thread()
+        except Exception as e:
+            print(f"Error initiating scrolling capture: {e}")
+            self.statusBar().showMessage("Scrolling capture failed")
+
+    def _start_scrolling_capture_thread(self):
+        """Launch background ScrollingCaptureThread."""
+        try:
+            self.scrolling_thread = ScrollingCaptureThread(max_scrolls=15, scroll_delay=0.45)
+            self.scrolling_thread.progress.connect(self._on_scrolling_progress)
+            self.scrolling_thread.finished.connect(self._on_scrolling_complete)
+            self.scrolling_thread.error.connect(self._on_scrolling_error)
+            self.scrolling_thread.finished.connect(self.scrolling_thread.deleteLater)
+            self.scrolling_thread.error.connect(self.scrolling_thread.deleteLater)
+            self.scrolling_thread.start()
+        except Exception as e:
+            print(f"Error starting scrolling capture thread: {e}")
+            if getattr(self, '_was_visible_before_capture', False):
+                self.show_window()
+            self._show_dialog("critical", "Capture Error", f"Failed to start scrolling capture: {e}")
+
+    def _on_scrolling_progress(self, current: int, total: int):
+        """Update progress during auto-scrolling capture."""
+        self.statusBar().showMessage(f"Auto-scrolling website page... (Segment {current} of {total})")
+
+    def _on_scrolling_complete(self, image):
+        """Handle completion of scrolling full-page capture."""
+        try:
+            self.current_image = image
+            if self.current_image:
+                self._text_only_mode = False
+                self._display_screenshot(self.current_image)
+                self.statusBar().showMessage(f"Full-page website screenshot captured! (Size: {image.width}x{image.height}px)")
+            else:
+                self._show_dialog("warning", "Error", "Failed to capture scrolling full-page screenshot.")
+        except Exception as e:
+            print(f"Error processing scrolling screenshot: {e}")
+        finally:
+            if getattr(self, '_was_visible_before_capture', False):
+                self.show_window()
+
+    def _on_scrolling_error(self, error_message: str):
+        """Handle error in scrolling capture."""
+        try:
+            if getattr(self, '_was_visible_before_capture', False):
+                self.show_window()
+            self._show_dialog("warning", "Scrolling Capture Error", error_message)
+            self.statusBar().showMessage("Scrolling full-page capture failed")
+        except Exception:
+            pass
+
+    def _capture_region_screenshot(self):
+
+        """Start interactive region capture overlay."""
+        if self._text_only_mode or self.current_step != 1:
+            self._text_only_mode = False
+        
+        try:
+            stealth_config = self.config.get("stealth_mode", {})
+            auto_hide = stealth_config.get("auto_hide_on_capture", True)
+            
+            was_visible = self.isVisible()
+            self._was_visible_before_capture = was_visible
+            
+            if auto_hide and was_visible:
+                self.statusBar().showMessage("Hiding window for region selection...")
+                self.hide()
+                QApplication.processEvents()
+                QTimer.singleShot(150, self._launch_region_selector)
+            else:
+                self._launch_region_selector()
+        except Exception as e:
+            print(f"Error initiating region capture: {e}")
+            self.statusBar().showMessage("Region capture failed")
+
+    def _launch_region_selector(self):
+        """Create and display RegionSelector overlay."""
+        try:
+            if not getattr(self, 'region_selector', None):
+                self.region_selector = RegionSelector()
+                self.region_selector.region_selected.connect(self._on_region_selected)
+                self.region_selector.cancelled.connect(self._on_region_cancelled)
+            self.region_selector.start_selection()
+        except Exception as e:
+            print(f"Error launching region selector: {e}")
+            if getattr(self, '_was_visible_before_capture', False):
+                self.show_window()
+
+    def _on_region_selected(self, x: int, y: int, w: int, h: int):
+        """Handle region selection event."""
+        try:
+            self.current_image = self.screenshot_capture.capture_region(x, y, w, h)
+            if self.current_image:
+                self._text_only_mode = False
+                self._display_screenshot(self.current_image)
+                self.statusBar().showMessage("Region captured successfully!")
+            else:
+                self._show_dialog("warning", "Error", "Failed to capture selected region.")
+                self.statusBar().showMessage("Region capture failed")
+        except Exception as e:
+            print(f"Error capturing region: {e}")
+            self.statusBar().showMessage("Region capture failed")
+        finally:
+            if getattr(self, '_was_visible_before_capture', False):
+                self.show_window()
+
+    def _on_region_cancelled(self):
+        """Handle region selection cancellation."""
+        if getattr(self, '_was_visible_before_capture', False):
+            self.show_window()
+        self.statusBar().showMessage("Region selection cancelled")
+
     def _capture_screenshot(self):
+
         """Capture full screen screenshot, hiding this window first."""
         # If in text-only mode or step 2/3, reset flags to allow capture flow
         if self._text_only_mode or self.current_step != 1:
@@ -1307,30 +1661,39 @@ Tip: Use Ctrl+N to progress through steps automatically (starts text-only mode f
             self._show_dialog("warning", "No Screenshot", "Please capture a screenshot first (Step 1).")
             return
         
+        default_prompt = (
+            "Please analyze this screenshot/problem and provide a complete solution formatted with the following sections:\n\n"
+            "### 1. Optimal Solution Code\n"
+            "```python\n"
+            "# Clean, production-grade code\n"
+            "```\n\n"
+            "### 2. Approach & Talking Points\n"
+            "- Explain the core intuition, key steps, and logic to talk through in an interview.\n\n"
+            "### 3. Time and Space Complexity\n"
+            "- Time Complexity: O(...)\n"
+            "- Space Complexity: O(...)\n"
+        )
+        
         # Get prompt or use default
         if override_prompt is not None and override_prompt.strip():
             prompt = override_prompt.strip()
         elif use_default_prompt:
-            # If analyzing directly (without prompt step), use default prompt
-            prompt = "Please analyze this screenshot and provide a detailed description of what you see, including any text, objects, layout, and context."
+            prompt = default_prompt
         elif self.current_step == 2:
-            # Get prompt from input if in step 2
             prompt = self.prompt_input.toPlainText().strip()
             if not prompt:
-                # If empty, use default prompt
-                prompt = "Please analyze this screenshot and provide a detailed description of what you see, including any text, objects, layout, and context."
+                prompt = default_prompt
         elif self.current_step == 3:
-            # If already on response step, try follow-up input
             prompt = ""
             try:
                 prompt = self.followup_input.toPlainText().strip()
             except Exception:
                 prompt = ""
             if not prompt:
-                prompt = "Please analyze this screenshot and provide a detailed description of what you see, including any text, objects, layout, and context."
+                prompt = default_prompt
         else:
-            # Default prompt for step 1 direct analysis
-            prompt = "Please analyze this screenshot and provide a detailed description of what you see, including any text, objects, layout, and context."
+            prompt = default_prompt
+
         
         # Store current step before changing it
         previous_step = self.current_step
@@ -1410,45 +1773,95 @@ Tip: Use Ctrl+N to progress through steps automatically (starts text-only mode f
             self._show_dialog("critical", "Error", f"Failed to start analysis: {str(e)}")
             self.statusBar().showMessage("Failed to start analysis")
     
+    def _copy_code_only(self):
+        """1-click copy clean solution code directly to clipboard for pasting into LeetCode/CoderPad."""
+        code = ""
+        try:
+            code = self.code_output.toPlainText().strip()
+        except Exception:
+            pass
+        if not code:
+            try:
+                full_text = self.response_output.toPlainText()
+                code = extract_code_block(full_text)
+            except Exception:
+                code = ""
+        if code:
+            clipboard = QApplication.clipboard()
+            clipboard.setText(code)
+            self.statusBar().showMessage("Solution code copied to clipboard!")
+        else:
+            self._copy_response()
+
     def _on_analysis_complete(self, response: str):
         """Handle successful AI analysis completion."""
         self.progress_bar.setVisible(False)
+        
+        followup_q = getattr(self, '_last_followup_question', None)
+        self._last_followup_question = None
+
         try:
             existing = self.response_output.toPlainText().strip()
         except Exception:
             existing = ""
-        # Build appended transcript entry
-        try:
-            prompt_text = getattr(self, '_last_prompt', '') or ''
-        except Exception:
-            prompt_text = ''
-        if existing:
+
+        if followup_q and existing:
+            new_text = f"{existing}\n\n---\n[Follow-up Question]: {followup_q}\n[AI Answer]:\n{response}"
+
+        elif existing:
+            try:
+                prompt_text = getattr(self, '_last_prompt', '') or ''
+            except Exception:
+                prompt_text = ''
             new_text = f"{existing}\n\n---\nUser: {prompt_text}\nAI: {response}"
         else:
-            # First entry
+            try:
+                prompt_text = getattr(self, '_last_prompt', '') or ''
+            except Exception:
+                prompt_text = ''
             if prompt_text:
-                new_text = f"User: {prompt_text}\nAI: {response}"
+                new_text = f"User Question: {prompt_text}\n\nAI Answer:\n{response}"
             else:
                 new_text = response
+
         self.response_output.setPlainText(new_text)
+
+        # Parse sections for Interview Coder tabs
+        try:
+            sections = parse_solution_sections(response)
+            if sections.get("code"):
+                self.code_output.setPlainText(sections["code"])
+            if sections.get("approach"):
+                self.approach_output.setPlainText(sections["approach"])
+            if sections.get("complexity"):
+                self.complexity_output.setPlainText(sections["complexity"])
+        except Exception as e:
+            print(f"Error parsing solution sections: {e}")
+
+        # Scroll text view to bottom to bring the recent answer into focus immediately
+        try:
+            from PyQt6.QtGui import QTextCursor
+            cursor = self.response_output.textCursor()
+            cursor.movePosition(QTextCursor.MoveOperation.End)
+            self.response_output.setTextCursor(cursor)
+        except Exception:
+            pass
+
         try:
             # Keep follow-up input focused for quick continuation
             self.followup_input.setFocus()
         except Exception:
             pass
-        self.statusBar().showMessage("Step 3: Analysis complete! You can copy the response or start over.")
-        # Focus on response area
-        try:
-            # Prefer follow-up entry; if not available, focus response
-            if not self.followup_input.hasFocus():
-                self.response_output.setFocus()
-        except Exception:
-            self.response_output.setFocus()
+
+        self.statusBar().showMessage("Step 3: Solution complete! Code, Approach & Complexity ready.")
+        
         # Clear thread reference
         try:
             self.analysis_thread = None
         except Exception:
             pass
+
+
     
     def _on_analysis_error(self, error_message: str):
         """Handle AI analysis error."""

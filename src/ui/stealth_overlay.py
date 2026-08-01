@@ -57,12 +57,14 @@ class StealthOverlay(QWidget):
     def paintEvent(self, event):
         """Paint the overlay."""
         if not self.click_through:
-            painter = QPainter(self)
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            painter.fillRect(self.rect(), QColor(0, 0, 0, 0))
+            with QPainter(self) as painter:
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                painter.fillRect(self.rect(), QColor(0, 0, 0, 0))
         else:
             # Fully transparent when click-through
             pass
+
+
     
     def set_click_through(self, enabled):
         """Enable/disable click-through mode."""

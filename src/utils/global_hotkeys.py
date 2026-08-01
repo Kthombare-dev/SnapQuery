@@ -135,4 +135,9 @@ class GlobalHotkeyManager(QObject):
             elif p == "ENTER": vk = 0x0D
             elif p == "ESC": vk = 0x1B
             elif p == "F1": vk = 0x70
+            elif p == "LEFT": vk = 0x25
+            elif p == "UP": vk = 0x26
+            elif p == "RIGHT": vk = 0x27
+            elif p == "DOWN": vk = 0x28
         return modifiers, vk
+

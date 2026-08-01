@@ -18,8 +18,10 @@ class GeminiClient(AIClient):
         """
         self.config = config
         self.api_key = config.api_key
-        self.model_name = config.model or "gemini-2.5-flash"
+        self.model_name = config.model or "gemini-3.1-flash-lite"
+
         self.client = None
+
         
         if self.api_key:
             try:
@@ -115,9 +117,16 @@ class GeminiClient(AIClient):
             return "Unable to extract response text from API."
             
         except Exception as e:
-            print(f"Gemini API error: {e}")
-            # Provide more detailed error info
+            error_str = str(e)
+            print(f"Gemini API error: {error_str}")
+            if "404" in error_str or "NOT_FOUND" in error_str:
+                return f"Error (404 Not Found): Model '{self.model_name}' is not supported or has been retired. Recommended free model: 'gemini-3.1-flash-lite'."
+
+            elif "429" in error_str or "RESOURCE_EXHAUSTED" in error_str:
+                return "Error (429 Rate Limit Exceeded): Quota exceeded for your API key. Please wait a short moment or check rate limits at https://ai.google.dev/."
+            
             import traceback
             print(f"Traceback: {traceback.format_exc()}")
-            return None
+            return f"Gemini API error: {error_str}"
+
 

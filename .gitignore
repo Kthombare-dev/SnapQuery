@@ -19,6 +19,7 @@ wheels/
 *.egg-info/
 .installed.cfg
 *.egg
+*.env
 
 # Virtual Environment
 venv/
@@ -35,6 +36,8 @@ ENV/
 
 # Config (keep structure, ignore sensitive data)
 config/config.json
+config.json
+
 
 # OS
 .DS_Store

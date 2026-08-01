@@ -29,29 +29,31 @@ class AnimatedLogo(QWidget):
         self.update()
 
     def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-        w = self.width()
-        h = self.height()
-        r = min(w, h) - 2
-        thickness = max(2, r // 8)
+            w = self.width()
+            h = self.height()
+            r = min(w, h) - 2
+            thickness = max(2, r // 8)
 
-        # Outer faint ring
-        pen_bg = QPen(QColor(255, 255, 255, 35))
-        pen_bg.setWidth(thickness)
-        painter.setPen(pen_bg)
-        painter.drawArc(thickness, thickness, r - thickness, r - thickness, 0, 16 * 360)
+            # Outer faint ring
+            pen_bg = QPen(QColor(255, 255, 255, 35))
+            pen_bg.setWidth(thickness)
+            painter.setPen(pen_bg)
+            painter.drawArc(thickness, thickness, r - thickness, r - thickness, 0, 16 * 360)
 
-        # Rotating arc (quarter ring)
-        pen_fg = QPen(self._color)
-        pen_fg.setWidth(thickness)
-        pen_fg.setCapStyle(Qt.PenCapStyle.RoundCap)
-        painter.setPen(pen_fg)
+            # Rotating arc (quarter ring)
+            pen_fg = QPen(self._color)
+            pen_fg.setWidth(thickness)
+            pen_fg.setCapStyle(Qt.PenCapStyle.RoundCap)
+            painter.setPen(pen_fg)
 
-        span_degrees = 90
-        start_angle = int((self._angle) * 16)
-        span_angle = int(span_degrees * 16)
-        painter.drawArc(thickness, thickness, r - thickness, r - thickness, start_angle, span_angle)
+            span_degrees = 90
+            start_angle = int((self._angle) * 16)
+            span_angle = int(span_degrees * 16)
+            painter.drawArc(thickness, thickness, r - thickness, r - thickness, start_angle, span_angle)
+
+
 
 

@@ -1,166 +1,84 @@
-# SnapQuery
+# SnapQuery 🕵️⚡
 
-A Windows desktop application built with Python that lets you capture screenshots, add prompts, and get AI-generated answers based on screenshot content using AI Vision APIs (OpenAI, Gemini, etc.).
+> **Stealth AI Coding Assistant & Problem Solver** (Interview Coder Alternative)
 
-## Features
+SnapQuery is a fast, stealthy, frameless Windows desktop application built with Python and PyQt6. It captures problem statements, auto-scrolls websites, and generates clean solutions split into solution code, talking points, and complexity analysis using free Google Gemini AI models.
 
-### MVP Features ✅
-- **Screenshot Capture**: Capture full screen screenshots with one click
-- **AI Analysis**: Send screenshots with custom prompts to AI Vision models
-- **Clean UI**: Modern PyQt6 interface with organized sections
-- **Response Display**: Scrollable response view with copy functionality
-- **Error Handling**: Comprehensive error handling and user feedback
-- **Configuration**: Easy configuration via JSON file
-- **Text-Only Questions**: Skip screenshots entirely and ask pure text prompts
+---
 
-### Planned Features
-- 🔜 Hotkey for instant screenshot capture
-- 🔜 Region selection for partial screenshots
-- 🔜 Conversation history
-- 🔜 Multiple AI provider support (Gemini, etc.)
-- 🔜 System tray support
+## 🌟 Key Features
 
-## Requirements
+- 🥷 **Stealth & Screen-Share Exclusion**: Excludes window capture from Zoom, Teams, Meet, and Discord screen sharing using `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`.
+- 📜 **Full-Page Website Auto-Scroll (`Ctrl+Shift+A`)**: Automatically scrolls web pages down to capture long problem statements till the end section.
+- 💻 **Interview Coder Tabbed Solution Viewer**:
+  - **Tab 1: 💻 Solution Code**: Formatted code + 1-click `📋 Copy Code (Ctrl+Shift+C)` for LeetCode/CoderPad.
+  - **Tab 2: 🧠 Approach & Talking Points**: Step-by-step logic to speak out loud during interviews.
+  - **Tab 3: ⏱️ Complexity Analysis**: Big-O Time & Space breakdown ($O(N)$, $O(1)$).
+  - **Tab 4: 📝 Full Transcript**: Complete response log with follow-up Q&A input.
+- 🔒 **Secure `.env` Architecture**: API keys are loaded via `.env` and kept 100% private from git repositories.
+- 🤖 **Free Gemini AI Tier**: Standardized on Google Gemini 3.1 Flash Lite (1,500 requests/day free quota).
 
-- Python 3.8 or higher
-- Windows 10/11
-- OpenAI API key (or other supported provider)
+---
 
-## Installation
+## ⌨️ Interview Coder Keyboard Shortcuts
 
-1. **Clone or download this repository**
+| Shortcut | Feature |
+|---|---|
+| **`Ctrl+B`** | **Toggle Show/Hide Overlay Window (Stealth Toggle)** |
+| **`Ctrl+H`** or **`Ctrl+S`** | **Capture Problem Screenshot** |
+| **`Ctrl+Shift+A`** | **Auto-Scroll Full Page Website Capture** |
+| **`Ctrl+Enter`** | **Generate AI Solution** |
+| **`Ctrl+Shift+C`** | **1-Click Copy Clean Solution Code (for LeetCode/CoderPad)** |
+| **`Ctrl+Shift+F`** | **Ask Follow-up Question** |
+| **`Ctrl+R`** | **Reset Application / Clear Solution** |
+| **`Ctrl+Q`** | **Quit Application** |
+| **`F1`** | **Show Shortcuts Help** |
 
-2. **Install dependencies:**
+---
+
+## 🚀 Quick Start & Installation
+
+### Option A: Standalone Windows App (No Python Required)
+1. Go to [GitHub Releases](https://github.com/your-username/SnapQuery/releases).
+2. Download `SnapQuery-v1.0-Windows.zip`.
+3. Extract the folder and launch `SnapQuery.exe`.
+
+### Option B: Run from Source (Developers)
+
+1. **Clone Repository**:
    ```bash
-   pip install -r requirements.txt
+   git clone https://github.com/your-username/SnapQuery.git
+   cd SnapQuery
    ```
 
-3. **Configure API key:**
-   - Open `config/config.json`
-   - Add your OpenAI API key:
-     ```json
-     {
-         "api_provider": "openai",
-         "api_key": "your-api-key-here",
-         "model": "gpt-4-vision-preview",
-         "max_tokens": 1000,
-         "temperature": 0.7,
-         "allow_text_only_queries": true,
-         "screenshot_quality": 0.85
-     }
+2. **Set up Virtual Environment & Dependencies**:
+   ```bash
+   uv venv
+   .venv\Scripts\activate
+   uv pip install -r requirements.txt
+   ```
+
+3. **Configure API Key (`.env`)**:
+   - Copy `.env.example` to `.env`:
+     ```bash
+     cp .env.example .env
+     ```
+   - Get a free Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey) and add it to `.env`:
+     ```env
+     GEMINI_API_KEY=your_gemini_api_key_here
      ```
 
-## Usage
-
-1. **Run the application:**
+4. **Launch Application**:
    ```bash
    python main.py
    ```
 
-2. **Capture a screenshot:**
-   - Click the "📷 Capture Screenshot" button
-   - Or click **"💬 Ask Text Question"** to skip screenshots (if enabled)
-   - A preview will appear when a screenshot is captured
+---
 
-3. **Enter your prompt:**
-   - Type your question or prompt about the screenshot
-   - Example: "What's on this screen?" or "Explain this error message"
+## 🔒 Security & Privacy Notice
+Your `.env` file containing API keys is excluded by `.gitignore` and is **never** committed or uploaded.
 
-4. **Analyze:**
-   - Click "🔍 Analyze with AI"
-   - Wait for the AI response
+---
 
-5. **Copy response:**
-   - Click "📋 Copy" to copy the response to clipboard
-
-## Configuration
-
-The `config/config.json` file contains all configuration options:
-
-- `api_provider`: AI provider to use (currently "openai")
-- `api_key`: Your API key (keep this secure!)
-- `model`: Model name (e.g., "gpt-4-vision-preview")
-- `max_tokens`: Maximum response length
-- `temperature`: Sampling temperature (0.0-1.0)
-- `allow_text_only_queries`: Set to `true` to enable text-only questions (no screenshot required)
-- `screenshot_quality`: JPEG quality for screenshots (0.0-1.0)
-
-## Project Structure
-
-```
-SnapQuery/
-├── src/
-│   ├── ui/
-│   │   ├── __init__.py
-│   │   └── main_window.py       # Main PyQt6 window
-│   ├── core/
-│   │   ├── __init__.py
-│   │   ├── screenshot.py        # Screenshot capture logic
-│   │   ├── ai_client.py         # Abstract AI client base
-│   │   ├── openai_client.py    # OpenAI implementation
-│   │   └── ai_factory.py        # AI client factory
-│   ├── config/
-│   │   ├── __init__.py
-│   │   └── settings.py          # Configuration management
-│   └── utils/
-│       └── __init__.py
-├── config/
-│   └── config.json              # User configuration
-├── requirements.txt
-├── main.py                      # Application entry point
-└── README.md
-```
-
-## Technology Stack
-
-- **Python 3.8+**: Core language
-- **PyQt6**: Modern GUI framework
-- **Pillow (PIL)**: Image processing
-- **mss**: Fast screenshot capture
-- **OpenAI API**: AI Vision capabilities
-
-## Getting an OpenAI API Key
-
-1. Visit [OpenAI Platform](https://platform.openai.com/)
-2. Sign up or log in
-3. Go to API Keys section
-4. Create a new API key
-5. Copy and paste it into `config/config.json`
-
-**Note**: Keep your API key secure! Don't commit it to version control.
-
-## Troubleshooting
-
-### "Failed to capture screenshot"
-- Make sure the application has necessary permissions
-- Try running as administrator if needed
-
-### "API client is not properly configured"
-- Check that your API key is correctly set in `config/config.json`
-- Ensure the API key is valid and has credits
-
-### "Error loading config"
-- Make sure `config/config.json` exists and is valid JSON
-- The app will create a default config if missing
-
-## Contributing
-
-This is a modular project designed for easy extension:
-- Add new AI providers by implementing the `AIClient` interface
-- Add new UI features in the `ui` module
-- Extend screenshot capabilities in `core/screenshot.py`
-
-## License
-
-This project is open source and available for modification and personal use.
-
-## Future Enhancements
-
-- Region selection for partial screenshots
-- Global hotkey support
-- Conversation history
-- Multiple AI provider support (Gemini, Claude, etc.)
-- Image annotation tools
-- Export conversations
-- System tray integration
-
+## 📜 License
+Open-source under the MIT License.

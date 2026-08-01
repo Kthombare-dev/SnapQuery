@@ -15,30 +15,29 @@ from pathlib import Path
 def _render_pixmap(size: int = 128) -> QPixmap:
     pm = QPixmap(size, size)
     pm.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pm)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    with QPainter(pm) as painter:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-    # Background circle (dark glass-like)
-    bg = QColor(15, 15, 20, 240)
-    pen_bg = QPen(QColor(255, 255, 255, 30))
-    pen_bg.setWidth(max(2, size // 64))
-    painter.setPen(pen_bg)
-    painter.setBrush(bg)
-    margin = size // 16
-    painter.drawEllipse(margin, margin, size - 2 * margin, size - 2 * margin)
+        # Background circle (dark glass-like)
+        bg = QColor(15, 15, 20, 240)
+        pen_bg = QPen(QColor(255, 255, 255, 30))
+        pen_bg.setWidth(max(2, size // 64))
+        painter.setPen(pen_bg)
+        painter.setBrush(bg)
+        margin = size // 16
+        painter.drawEllipse(margin, margin, size - 2 * margin, size - 2 * margin)
 
-    # Foreground arc (steel blue)
-    arc_color = QColor(70, 130, 180)
-    pen_arc = QPen(arc_color)
-    pen_arc.setWidth(max(6, size // 16))
-    pen_arc.setCapStyle(Qt.PenCapStyle.RoundCap)
-    painter.setPen(pen_arc)
-    rect_margin = margin + size // 16
-    rect = (rect_margin, rect_margin, size - 2 * rect_margin, size - 2 * rect_margin)
-    # Draw a 120-degree arc (like a scanning arc)
-    painter.drawArc(*rect, 45 * 16, 120 * 16)
+        # Foreground arc (steel blue)
+        arc_color = QColor(70, 130, 180)
+        pen_arc = QPen(arc_color)
+        pen_arc.setWidth(max(6, size // 16))
+        pen_arc.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.setPen(pen_arc)
+        rect_margin = margin + size // 16
+        rect = (rect_margin, rect_margin, size - 2 * rect_margin, size - 2 * rect_margin)
+        # Draw a 120-degree arc (like a scanning arc)
+        painter.drawArc(*rect, 45 * 16, 120 * 16)
 
-    painter.end()
     return pm
 
 
@@ -54,10 +53,9 @@ def get_app_icon() -> QIcon:
                 pm = QPixmap(s, s)
                 pm.fill(Qt.GlobalColor.transparent)
                 if renderer.isValid():
-                    painter = QPainter(pm)
-                    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-                    renderer.render(painter, QRect(0, 0, s, s))
-                    painter.end()
+                    with QPainter(pm) as painter:
+                        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                        renderer.render(painter, QRect(0, 0, s, s))
                     icon.addPixmap(pm)
         except Exception:
             # Fallback to programmatic icon
@@ -68,5 +66,6 @@ def get_app_icon() -> QIcon:
     for s in sizes:
         icon.addPixmap(_render_pixmap(s))
     return icon
+
 
 

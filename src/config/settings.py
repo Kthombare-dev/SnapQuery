@@ -38,8 +38,29 @@ class ConfigManager:
                 config_path = app_dir / "config.json"
         
         self.config_path = Path(config_path)
+        self._load_env_file()
         self._ensure_config_exists()
         self._config = self._load_config()
+    
+    def _load_env_file(self):
+        """Load .env file if present in dev root or current directory."""
+        try:
+            from dotenv import load_dotenv
+            dev_root = Path(__file__).parent.parent.parent
+            env_candidates = [
+                dev_root / ".env",
+                Path.cwd() / ".env",
+                self.config_path.parent / ".env"
+            ]
+            for cand in env_candidates:
+                if cand.exists():
+                    load_dotenv(dotenv_path=cand, override=True)
+                    break
+            else:
+                load_dotenv()
+        except Exception as e:
+            print(f"Notice: .env loading skipped: {e}")
+
     
     def _ensure_config_exists(self):
         """Create config file with defaults if it doesn't exist.
@@ -160,8 +181,17 @@ class ConfigManager:
     
     @property
     def api_key(self) -> str:
-        """Get API key."""
-        return self.get("api_key", "")
+        """Get API key from environment variables (.env) or fallback to config file."""
+        env_key = (
+            os.getenv("GEMINI_API_KEY") or
+            os.getenv("OPENAI_API_KEY") or
+            os.getenv("SNAPQUERY_API_KEY") or
+            os.getenv("API_KEY")
+        )
+        if env_key and env_key.strip():
+            return env_key.strip()
+        return self.get("api_key", "").strip()
+
     
     @property
     def model(self) -> str:
