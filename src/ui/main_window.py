@@ -71,7 +71,7 @@ class AIAnalysisThread(QThread):
     finished = pyqtSignal(str)  # Emits the response text
     error = pyqtSignal(str)  # Emits error message
     
-    def __init__(self, ai_client, image: Image.Image, prompt: str, config: ConfigManager):
+    def __init__(self, ai_client, image: Image.Image | None, prompt: str, config: ConfigManager):
         super().__init__()
         self.ai_client = ai_client
         self.image = image
@@ -83,10 +83,6 @@ class AIAnalysisThread(QThread):
         try:
             if not self.ai_client:
                 self.error.emit("AI client is not initialized. Please check configuration.")
-                return
-            
-            if not self.image:
-                self.error.emit("No image provided for analysis.")
                 return
             
             response = self.ai_client.analyze_image(
@@ -284,12 +280,36 @@ class MainWindow(QMainWindow):
         minimize_btn = QPushButton("⊖")
         minimize_btn.setMaximumWidth(30)
         minimize_btn.setMaximumHeight(25)
-        minimize_btn.setToolTip("Minimize to top-left mini view")
         minimize_btn.clicked.connect(self._toggle_mini_mode)
         title_layout.addWidget(minimize_btn)
         
+        # Close / Quit button
+        close_btn = QPushButton("✕")
+        close_btn.setMaximumWidth(30)
+        close_btn.setMaximumHeight(25)
+        close_btn.setStyleSheet("""
+            QPushButton {
+                background-color: rgba(200, 60, 60, 160);
+                color: white;
+                border: none;
+                border-radius: 4px;
+                font-weight: bold;
+                font-size: 12px;
+            }
+            QPushButton:hover {
+                background-color: rgba(220, 50, 50, 220);
+            }
+            QPushButton:pressed {
+                background-color: rgba(180, 30, 30, 255);
+            }
+        """)
+        close_btn.clicked.connect(QApplication.quit)
+        title_layout.addWidget(close_btn)
+        
         main_layout.addLayout(title_layout)
         self.minimize_btn = minimize_btn
+        self.close_btn = close_btn
+
         
         # Step 1: Screenshot section (visible initially)
         self.screenshot_frame = QFrame()
@@ -308,14 +328,12 @@ class MainWindow(QMainWindow):
         
         scroll_btn = QPushButton("📜 Full Page Auto-Scroll (Ctrl+Shift+A)")
         scroll_btn.setMinimumHeight(45)
-        scroll_btn.setToolTip("Auto-scrolls down website page to capture till the end section")
         scroll_btn.clicked.connect(self._capture_scrolling_screenshot)
         capture_btn_layout.addWidget(scroll_btn)
         self.scroll_btn = scroll_btn  # Store reference
         
         screenshot_btn = QPushButton("📷 Full Screen (Ctrl+S)")
         screenshot_btn.setMinimumHeight(45)
-        screenshot_btn.setToolTip("Capture current visible desktop screen")
         screenshot_btn.clicked.connect(self._capture_screenshot)
         capture_btn_layout.addWidget(screenshot_btn)
         self.screenshot_btn = screenshot_btn
@@ -437,7 +455,6 @@ class MainWindow(QMainWindow):
         
         copy_code_btn = QPushButton("📋 Copy Solution Code (Ctrl+Shift+C)")
         copy_code_btn.setMinimumHeight(32)
-        copy_code_btn.setToolTip("1-click copy clean code for LeetCode/CoderPad")
         copy_code_btn.clicked.connect(self._copy_code_only)
         self.copy_code_btn = copy_code_btn  # Store reference for responsive text
         code_layout.addWidget(copy_code_btn)
@@ -1656,8 +1673,8 @@ Solution & Execution:
             self.screenshot_label.setVisible(True)
     
     def _analyze_screenshot(self, use_default_prompt=False, override_prompt: str | None = None):
-        """Analyze screenshot with AI."""
-        if not self.current_image:
+        """Analyze an image or a text-only prompt with AI."""
+        if not self.current_image and not self._text_only_mode:
             self._show_dialog("warning", "No Screenshot", "Please capture a screenshot first (Step 1).")
             return
         
@@ -1733,7 +1750,7 @@ Solution & Execution:
             # Only clear on first response; keep history during follow-ups
             if previous_step != 3:
                 self.response_output.clear()
-            self.statusBar().showMessage("Step 3: Analyzing screenshot... Please wait")
+            self.statusBar().showMessage("Step 3: Analyzing... Please wait")
             
             # Clean up any existing thread first (handle deleted wrapper safely)
             try:
@@ -1950,13 +1967,10 @@ Solution & Execution:
             except Exception:
                 pass
             
-            # When window is closed, minimize instead of quitting
-            # Only quit when "Close" is selected from tray menu
-            self.showMinimized()
-            event.ignore()
-            if hasattr(self, 'show_action'):
-                self.show_action.setText("Open")
+            # Accept close event and quit application cleanly
+            event.accept()
+            QApplication.quit()
         except Exception as e:
             print(f"Error in closeEvent: {e}")
-            event.accept()  # Accept close on error to prevent hanging
-
+            event.accept()
+            QApplication.quit()

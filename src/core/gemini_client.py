@@ -25,8 +25,21 @@ class GeminiClient(AIClient):
         
         if self.api_key:
             try:
-                # Initialize client with API key directly
-                self.client = genai.Client(api_key=self.api_key)
+                from google.genai import types
+
+                self.client = genai.Client(
+                    api_key=self.api_key,
+                    http_options=types.HttpOptions(
+                        retry_options=types.HttpRetryOptions(
+                            attempts=3,
+                            initial_delay=1.0,
+                            max_delay=4.0,
+                            exp_base=2.0,
+                            jitter=0.2,
+                            http_status_codes=[408, 429, 500, 502, 503, 504],
+                        )
+                    ),
+                )
             except Exception as e:
                 print(f"Error initializing Gemini client: {e}")
                 self.client = None
@@ -117,16 +130,26 @@ class GeminiClient(AIClient):
             return "Unable to extract response text from API."
             
         except Exception as e:
+            status = getattr(e, "code", None)
+            if status is None:
+                status = getattr(e, "status_code", None)
             error_str = str(e)
-            print(f"Gemini API error: {error_str}")
-            if "404" in error_str or "NOT_FOUND" in error_str:
-                return f"Error (404 Not Found): Model '{self.model_name}' is not supported or has been retired. Recommended free model: 'gemini-3.1-flash-lite'."
+            print(f"Gemini API error ({status or 'unknown'}): {error_str}")
 
-            elif "429" in error_str or "RESOURCE_EXHAUSTED" in error_str:
-                return "Error (429 Rate Limit Exceeded): Quota exceeded for your API key. Please wait a short moment or check rate limits at https://ai.google.dev/."
-            
-            import traceback
-            print(f"Traceback: {traceback.format_exc()}")
-            return f"Gemini API error: {error_str}"
-
+            if status == 503 or "503" in error_str or "UNAVAILABLE" in error_str:
+                raise RuntimeError(
+                    "Gemini is temporarily unavailable because the model is experiencing "
+                    "high demand. SnapQuery retried the request; please try again shortly."
+                ) from e
+            if status == 429 or "429" in error_str or "RESOURCE_EXHAUSTED" in error_str:
+                raise RuntimeError(
+                    "Gemini rate limit or quota was reached. Please wait and try again, "
+                    "or check the limits for your API key at https://ai.google.dev/."
+                ) from e
+            if status == 404 or "404" in error_str or "NOT_FOUND" in error_str:
+                raise RuntimeError(
+                    f"Gemini model '{self.model_name}' was not found or is unavailable. "
+                    "Check the model name in your configuration."
+                ) from e
+            raise RuntimeError(f"Gemini API request failed: {error_str}") from e
 

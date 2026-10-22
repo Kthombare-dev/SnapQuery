@@ -1,11 +1,11 @@
-# -*- mode: python ; coding: utf-8 -*-
+.venv\Scripts\python.exe main.py# -*- mode: python ; coding: utf-8 -*-
 
 
 a = Analysis(
     ['main.py'],
     pathex=[],
     binaries=[],
-    datas=[('config', 'config')],
+    datas=[('config', 'config'), ('.env', '.')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

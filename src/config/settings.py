@@ -43,23 +43,27 @@ class ConfigManager:
         self._config = self._load_config()
     
     def _load_env_file(self):
-        """Load .env file if present in dev root or current directory."""
+        """Load .env file if present in dev root, PyInstaller bundle (_MEIPASS), or current directory."""
         try:
             from dotenv import load_dotenv
             dev_root = Path(__file__).parent.parent.parent
+            meipass_env = Path(getattr(sys, '_MEIPASS', '')) / ".env" if getattr(sys, 'frozen', False) else None
+
             env_candidates = [
+                meipass_env,
                 dev_root / ".env",
                 Path.cwd() / ".env",
                 self.config_path.parent / ".env"
             ]
             for cand in env_candidates:
-                if cand.exists():
+                if cand and cand.exists():
                     load_dotenv(dotenv_path=cand, override=True)
                     break
             else:
                 load_dotenv()
         except Exception as e:
             print(f"Notice: .env loading skipped: {e}")
+
 
     
     def _ensure_config_exists(self):
